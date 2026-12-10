@@ -1,0 +1,47 @@
+# Publish the Python SDK to PyPI on a `py-v*` tag (e.g. py-v1.0.0), via PyPI trusted
+# publishing (OIDC — no token). Configure the trusted publisher on PyPI for this repo
+# and workflow. See sdks/VERSIONING.md.
+name: Release Python SDK
+
+on:
+  push:
+    tags: ["py-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # Configure required reviewers and restricted release tags on this environment.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: sdks/python
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+
+      - run: uv sync --frozen
+
+      - name: Verify the tag matches the package version
+        run: |
+          TAG="${GITHUB_REF_NAME#py-v}"
+          VERSION="$(uv run python -c 'import hookforge; print(hookforge.__version__)')"
+          echo "tag=$TAG package=$VERSION"
+          test "$TAG" = "$VERSION"
+
+      - name: Build sdist + wheel
+        run: uv build
+
+      - name: Check the artifacts
+        run: uv run twine check dist/*
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: sdks/python/dist/

@@ -1,0 +1,64 @@
+# .github/workflows/deploy.yml — Helm chart + image build validation (faza6 §F/§H).
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/**"
+      - "docker/**"
+      - ".github/workflows/deploy.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/**"
+      - "docker/**"
+      - ".github/workflows/deploy.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  helm:
+    name: Helm lint + template
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v3.16.3
+
+      - name: Install kubeconform
+        run: |
+          curl -sSLo kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
+          tar -xf kubeconform.tar.gz
+          sudo mv kubeconform /usr/local/bin/
+
+      - name: helm lint (external-DB scenario)
+        run: helm lint deploy/helm/hookforge -f deploy/helm/hookforge/ci/external-db-values.yaml --strict
+
+      - name: helm lint (in-cluster dev scenario)
+        run: helm lint deploy/helm/hookforge -f deploy/helm/hookforge/ci/in-cluster-values.yaml --strict
+
+      - name: helm template | kubeconform (both scenarios)
+        run: |
+          for values in external-db in-cluster; do
+            echo "== rendering $values =="
+            helm template rel deploy/helm/hookforge \
+              -f "deploy/helm/hookforge/ci/${values}-values.yaml" --namespace hookforge \
+              | kubeconform -strict -ignore-missing-schemas -kubernetes-version 1.29.0 -summary
+          done
+
+  image:
+    name: Image build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Validate the image (with alembic/ copied for the migration Job) builds cleanly.
+      # Publishing to a registry is handled by the release flow, not this gate.
+      - name: Build image
+        run: docker build -f docker/Dockerfile -t hookforge:ci .

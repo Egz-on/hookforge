@@ -1,0 +1,332 @@
+name: hookforge-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-service: &service
+  platform: linux/amd64
+  restart: unless-stopped
+  init: true
+  logging: *logging
+  security_opt: [no-new-privileges:true]
+
+x-backend-env: &backend-env
+  ENVIRONMENT: production
+  DEBUG: "false"
+  PYTHONUNBUFFERED: "1"
+  PYTHONPATH: /app/src
+  UV_NO_SYNC: "1"
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_NAME: ${DB_NAME:-hookforge_db}
+  DB_USER: ${DB_USER:-hookforge}
+  DB_PASSWORD: ${DB_PASSWORD:?Run task -t Taskfile.deploy.yml setup}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-2}
+  DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-2}
+  DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+  DB_POOL_RECYCLE: ${DB_POOL_RECYCLE:-1800}
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_DB: "0"
+  REDIS_SOCKET_TIMEOUT_SECONDS: ${REDIS_SOCKET_TIMEOUT_SECONDS:-5.0}
+  AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:?Run task -t Taskfile.deploy.yml setup}
+  AUTH_ALGORITHM: ${AUTH_ALGORITHM:-HS256}
+  AUTH_ACCESS_TOKEN_TTL: ${AUTH_ACCESS_TOKEN_TTL:-900}
+  AUTH_REFRESH_TOKEN_TTL: ${AUTH_REFRESH_TOKEN_TTL:-604800}
+  AUTH_BCRYPT_ROUNDS: ${AUTH_BCRYPT_ROUNDS:-12}
+  RATELIMIT_LOGIN_MAX: ${RATELIMIT_LOGIN_MAX:-5}
+  RATELIMIT_LOGIN_WINDOW: ${RATELIMIT_LOGIN_WINDOW:-60}
+  RATELIMIT_LOGIN_IP_MAX: ${RATELIMIT_LOGIN_IP_MAX:-100}
+  RATELIMIT_API_MAX: ${RATELIMIT_API_MAX:-100}
+  RATELIMIT_API_WINDOW: ${RATELIMIT_API_WINDOW:-60}
+  CELERY_BROKER_DB: "1"
+  CELERY_SCAN_INTERVAL_SECONDS: ${CELERY_SCAN_INTERVAL_SECONDS:-30.0}
+  CELERY_SCAN_BATCH_SIZE: ${CELERY_SCAN_BATCH_SIZE:-100}
+  CELERY_PUBLISH_TIMEOUT_SECONDS: ${CELERY_PUBLISH_TIMEOUT_SECONDS:-10.0}
+  CELERY_ALERT_EVAL_INTERVAL_SECONDS: ${CELERY_ALERT_EVAL_INTERVAL_SECONDS:-300.0}
+  CELERY_ACTIVE_ENDPOINTS_REFRESH_SECONDS: ${CELERY_ACTIVE_ENDPOINTS_REFRESH_SECONDS:-60.0}
+  CELERY_STATS_ROLLUP_HOUR_UTC: ${CELERY_STATS_ROLLUP_HOUR_UTC:-1}
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM_ADDR: ${SMTP_FROM_ADDR:-alerts@hookforge.local}
+  SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
+  APP_PUBLIC_BASE_URL: ${APP_PUBLIC_BASE_URL:-http://localhost:3000}
+  HTTP_CONNECT_TIMEOUT: ${HTTP_CONNECT_TIMEOUT:-5.0}
+  HTTP_TOTAL_TIMEOUT: ${HTTP_TOTAL_TIMEOUT:-10.0}
+  HTTP_ALLOW_PRIVATE_TARGETS: "false"
+  SIGNATURE_TOLERANCE_SECONDS: ${SIGNATURE_TOLERANCE_SECONDS:-300}
+  MAX_RESPONSE_BODY_BYTES: ${MAX_RESPONSE_BODY_BYTES:-4096}
+  MAX_REQUEST_BODY_BYTES: ${MAX_REQUEST_BODY_BYTES:-1048576}
+  ALERT_COOLDOWN_SECONDS: ${ALERT_COOLDOWN_SECONDS:-3600}
+  LOGGING_LEVEL: ${LOGGING_LEVEL:-INFO}
+  LOGGING_JSON_LOGS: "true"
+  METRICS_ENABLED: "false"
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  SENTRY_ENVIRONMENT: production
+  SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.0}
+  SECURITY_HSTS_ENABLED: ${SECURITY_HSTS_ENABLED:-true}
+  SECURITY_HSTS_MAX_AGE: ${SECURITY_HSTS_MAX_AGE:-31536000}
+  SECURITY_HSTS_INCLUDE_SUBDOMAINS: ${SECURITY_HSTS_INCLUDE_SUBDOMAINS:-false}
+
+x-backend: &backend
+  <<: *service
+  image: hookforge-backend:${DEPLOY_IMAGE_TAG:-local}
+  user: "10001:10001"
+  read_only: true
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+  cap_drop: [ALL]
+  environment: *backend-env
+  stop_grace_period: 90s
+  networks: [data]
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    migrate: { condition: service_completed_successfully }
+
+services:
+  db:
+    <<: *service
+    image: postgres:16-alpine
+    mem_limit: 512m
+    cpus: 1.0
+    shm_size: 128m
+    stop_grace_period: 60s
+    environment:
+      POSTGRES_DB: ${DB_NAME:-hookforge_db}
+      POSTGRES_USER: ${DB_USER:-hookforge}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    command:
+      [
+        postgres,
+        -c,
+        shared_buffers=128MB,
+        -c,
+        effective_cache_size=384MB,
+        -c,
+        work_mem=4MB,
+        -c,
+        maintenance_work_mem=64MB,
+        -c,
+        max_connections=40,
+      ]
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test:
+        [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  redis:
+    <<: *service
+    image: redis:7-alpine
+    mem_limit: 256m
+    cpus: 0.5
+    stop_grace_period: 30s
+    command:
+      [
+        redis-server,
+        --appendonly,
+        "yes",
+        --appendfsync,
+        everysec,
+        --maxmemory,
+        128mb,
+        --maxmemory-policy,
+        noeviction,
+      ]
+    volumes: [redis_data:/data]
+    networks: [data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  # Optional test inbox: no published ports, no outbound network, no real mail.
+  mailpit:
+    <<: *service
+    image: axllent/mailpit:v1.30
+    profiles: [test-mail]
+    mem_limit: 96m
+    cpus: 0.25
+    environment:
+      MP_MAX_MESSAGES: "100"
+      MP_DISABLE_VERSION_CHECK: "true"
+    networks: [data]
+    healthcheck:
+      test: [CMD, /mailpit, readyz]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    mem_limit: 256m
+    cpus: 0.5
+    command: [/app/.venv/bin/alembic, upgrade, head]
+    depends_on:
+      db: { condition: service_healthy }
+
+  app:
+    <<: *backend
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    mem_limit: 384m
+    cpus: 1.0
+    networks: [data, proxy]
+    # Only trusted containers share proxy; there is no backend host port.
+    # warning suppresses Uvicorn's WS handshake URLs (?token=...), which
+    # --no-access-log alone does not suppress. Application INFO logs remain.
+    command:
+      [
+        /app/.venv/bin/uvicorn,
+        presentation.api.main:app,
+        --app-dir,
+        src,
+        --host,
+        0.0.0.0,
+        --port,
+        "8000",
+        --workers,
+        "1",
+        --proxy-headers,
+        --forwarded-allow-ips,
+        "*",
+        --no-access-log,
+        --log-level,
+        warning,
+        --ws,
+        websockets-sansio,
+      ]
+    healthcheck:
+      test:
+        [
+          CMD,
+          /app/.venv/bin/python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=5)",
+        ]
+      interval: 15s
+      timeout: 7s
+      retries: 8
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    mem_limit: 512m
+    cpus: 1.0
+    networks: [data, outbound]
+    command:
+      [
+        /app/.venv/bin/celery,
+        -A,
+        "infrastructure.workers.celery_app:celery_app",
+        worker,
+        --loglevel=info,
+        "--hostname=worker@%h",
+        "--concurrency=${CELERY_CONCURRENCY:-1}",
+        --prefetch-multiplier=1,
+        --max-tasks-per-child=200,
+        --max-memory-per-child=200000,
+      ]
+    healthcheck:
+      test:
+        [
+          CMD-SHELL,
+          '/app/.venv/bin/celery -A infrastructure.workers.celery_app:celery_app inspect ping --destination="worker@$${HOSTNAME}" --timeout=5 | grep -q pong',
+        ]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 40s
+
+  beat:
+    <<: *backend
+    mem_limit: 192m
+    cpus: 0.25
+    command:
+      [
+        /app/.venv/bin/celery,
+        -A,
+        "infrastructure.workers.celery_app:celery_app",
+        beat,
+        --loglevel=info,
+        --schedule=/tmp/celerybeat-schedule,
+        --pidfile=/tmp/celerybeat.pid,
+      ]
+    healthcheck:
+      test:
+        [
+          CMD-SHELL,
+          'test -s /tmp/celerybeat.pid && kill -0 "$$(cat /tmp/celerybeat.pid)"',
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  frontend:
+    <<: *service
+    image: hookforge-frontend:${DEPLOY_IMAGE_TAG:-local}
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ""
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-}
+        HOOKFORGE_PROXY_URL: http://app:8000
+        HOOKFORGE_BUILD_CPUS: ${HOOKFORGE_BUILD_CPUS:-1}
+        NODE_BUILD_OPTIONS: ${NODE_BUILD_OPTIONS:---max-old-space-size=1536}
+    mem_limit: 512m
+    cpus: 1.0
+    cap_drop: [ALL]
+    stop_grace_period: 30s
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+      NODE_OPTIONS: --max-old-space-size=384
+      NEXT_TELEMETRY_DISABLED: "1"
+      HOOKFORGE_API_URL: http://app:8000
+      APP_ORIGIN: ${APP_ORIGIN:-}
+      TRUST_PROXY_HEADERS: "1"
+      HF_MOCK_API: "0"
+      HF_REDACT_LOGS: "1"
+      SENTRY_DSN: ${SENTRY_DSN:-}
+    ports: ["127.0.0.1:${FRONTEND_PORT:-3000}:3000"]
+    networks: [proxy]
+    depends_on:
+      app: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3000/api/v1/auth/me', {signal: AbortSignal.timeout(5000)}).then(r => {if (r.status !== 401) process.exit(1)}).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 7s
+      retries: 8
+      start_period: 40s
+
+networks:
+  data:
+    internal: true
+  proxy:
+  outbound:
+
+volumes:
+  postgres_data:
+  redis_data:

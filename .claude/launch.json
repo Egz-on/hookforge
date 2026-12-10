@@ -1,0 +1,56 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "frontend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--prefix",
+        "frontend"
+      ],
+      "port": 3000,
+      "autoPort": true
+    },
+    {
+      "name": "frontend-mock",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev:mock",
+        "--prefix",
+        "frontend"
+      ],
+      "port": 3000,
+      "autoPort": true
+    },
+    {
+      "name": "frontend-prod",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "start",
+        "--prefix",
+        "frontend",
+        "--",
+        "--port",
+        "3200"
+      ],
+      "port": 3200,
+      "autoPort": true
+    },
+    {
+      "name": "redesign-mock",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev:mock",
+        "--prefix",
+        ".claude/worktrees/frontend-work/frontend"
+      ],
+      "port": 3100,
+      "autoPort": true
+    }
+  ]
+}

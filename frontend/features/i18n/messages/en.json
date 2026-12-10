@@ -1,0 +1,25 @@
+{
+  "settings": {
+    "nav": {
+      "label": "Settings sections",
+      "members": "Members",
+      "audit": "Audit log",
+      "apiKeys": "API keys"
+    }
+  },
+  "invite": {
+    "title": "You're invited",
+    "subtitle": "Someone added you to their Hookforge workspace.",
+    "passwordLabel": "Password",
+    "passwordHelp": "Enter your existing Hookforge password, or choose a password if you do not have an account yet.",
+    "accept": "Accept invitation",
+    "decline": "Not now",
+    "accepted": "Invitation accepted. Sign in to open the workspace.",
+    "expired": "This invitation has expired. Ask for a new one.",
+    "invalid": "This invitation link isn't valid. It may have been revoked."
+  },
+  "common": {
+    "loading": "Loading…",
+    "retry": "Try again"
+  }
+}

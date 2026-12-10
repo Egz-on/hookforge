@@ -1,0 +1,619 @@
+# Task runner for the Hookforge monorepo (https://taskfile.dev).
+#
+#   brew install go-task    # or: https://taskfile.dev/installation
+#   task                    # list everything
+#   task setup              # bootstrap a fresh clone
+#
+# Every task here wraps a command that already exists in CONTRIBUTING.md or a CI
+# workflow — this file is a shortcut layer, not a second source of truth. When a
+# CI step changes, change the task with it.
+version: "3"
+
+# Loaded into every task's environment. The host tools need it (pydantic-settings
+# reads .env for DB_PORT=5435 / REDIS_PORT=6380, the ports Compose publishes), and
+# so do the psql/redis-cli helpers below. A missing .env is not fatal: `task setup`
+# creates it, and every shell expansion falls back to the same defaults
+# docker/docker-compose.yml uses.
+dotenv: [".env"]
+
+# The tools this file drives (ruff, mypy, pytest, alembic, docker) all identify
+# their own output; echoing the command line on top of it is just noise.
+silent: true
+
+vars:
+  # `--env-file .env` is not optional. With `-f docker/docker-compose.yml` Compose
+  # looks for its env file next to the compose file (docker/.env), so without the
+  # flag every ${VAR} in the compose file silently falls back to its default.
+  COMPOSE: docker compose --env-file .env -f docker/docker-compose.yml
+  # Bare imports in src/ resolve via `--app-dir src` (uvicorn) or `pythonpath`
+  # (pytest). Celery has neither, so it needs PYTHONPATH set explicitly.
+  CELERY: PYTHONPATH=src uv run celery -A infrastructure.workers.celery_app:celery_app
+
+tasks:
+  default:
+    desc: List every task
+    cmds:
+      - task --list
+
+  # ── Setup ───────────────────────────────────────────────────────────────────
+
+  setup:
+    desc: Bootstrap a fresh clone — .env, deps, datastores, migrations, frontend deps
+    # Starts Postgres and Redis only, not the whole stack. The default dev loop runs
+    # the Python on the host (`task dev`, `task worker`) for reload and a debugger,
+    # and the `app` container publishes the same port 8000 — starting both is a port
+    # collision plus a second Celery worker on the same queues. `task up` is the
+    # everything-in-containers path.
+    cmds:
+      - task: env
+      - uv sync
+      - task: deps
+      - task: migrate
+      - |
+        # Host-side node_modules, for the frontend tooling that runs on the host:
+        # vitest, playwright, eslint, storybook. The `frontend` container installs its
+        # own linux-native copy into a named volume, so this is not what `task up`
+        # uses. Skipped rather than fatal when Node is absent — a backend-only
+        # contributor should still get a working clone out of `task setup`.
+        if command -v npm >/dev/null 2>&1; then
+          (cd frontend && npm ci)
+        else
+          echo "npm not found — skipped frontend deps (install Node 22, then: task fe:setup)"
+        fi
+      - |
+        echo
+        echo "Ready. Next:"
+        echo "  task dev        # API on http://localhost:8000/docs"
+        echo "  task worker     # Celery worker (separate terminal)"
+        echo "  task fe:dev     # frontend on http://localhost:3000"
+        echo
+        echo "  task up         # or: the entire stack in containers, frontend included"
+
+  env:
+    desc: Create .env from .env.example with a generated AUTH_SECRET_KEY
+    # Never clobbers an existing .env — the secret in it is what already-hashed
+    # sessions and issued JWTs were signed with.
+    status:
+      - test -f .env
+    cmds:
+      - |
+        python3 - <<'PY'
+        import pathlib, secrets
+        example = pathlib.Path(".env.example").read_text()
+        pathlib.Path(".env").write_text(
+            example.replace("change-me-with-secrets-token-urlsafe", secrets.token_urlsafe(48))
+        )
+        PY
+      - echo "wrote .env (AUTH_SECRET_KEY generated)"
+
+  doctor:
+    desc: Check prerequisites and report the state of the local stack
+    cmds:
+      - |
+        echo "── tools ────────────────────────────────────────────────"
+        for bin in uv docker node npm; do
+          if command -v "$bin" >/dev/null 2>&1; then
+            printf '  %-6s %s\n' "$bin" "$("$bin" --version 2>&1 | head -1)"
+          else
+            printf '  %-6s MISSING\n' "$bin"
+          fi
+        done
+
+        echo
+        echo "── config ───────────────────────────────────────────────"
+        if [ -f .env ]; then
+          echo "  .env present"
+        else
+          echo "  .env MISSING — run: task env"
+        fi
+
+        echo
+        echo "── containers ───────────────────────────────────────────"
+        if docker info >/dev/null 2>&1; then
+          {{.COMPOSE}} ps -a 2>/dev/null || echo "  stack not started — run: task deps"
+        else
+          echo "  Docker daemon not reachable"
+        fi
+
+        echo
+        echo "── datastores ───────────────────────────────────────────"
+        if docker exec hookforge_db pg_isready -U "${DB_USER:-hookforge}" -d "${DB_NAME:-hookforge_db}" >/dev/null 2>&1; then
+          printf '  %-9s %s\n' postgres "accepting connections"
+        else
+          printf '  %-9s %s\n' postgres "NOT reachable — run: task deps"
+        fi
+        if [ "$(docker exec hookforge_redis redis-cli ping 2>/dev/null)" = "PONG" ]; then
+          printf '  %-9s %s\n' redis "PONG"
+        else
+          printf '  %-9s %s\n' redis "NOT reachable — run: task deps"
+        fi
+      - task: migrate:status
+
+  # ── Docker stack ────────────────────────────────────────────────────────────
+
+  deps:
+    desc: Start Postgres + Redis only (the usual dev mode) and wait for both
+    deps: [env]
+    cmds:
+      - "{{.COMPOSE}} up -d db redis"
+      - |
+        # `up -d db redis` returns as soon as the containers exist; the healthcheck
+        # gate in depends_on only applies to app/worker/beat/migrate. Anything that
+        # runs next (alembic, pytest -m integration) connects immediately, so wait.
+        for _ in $(seq 60); do
+          docker exec hookforge_db pg_isready -U "${DB_USER:-hookforge}" -d "${DB_NAME:-hookforge_db}" >/dev/null 2>&1 \
+            && [ "$(docker exec hookforge_redis redis-cli ping 2>/dev/null)" = "PONG" ] \
+            && exit 0
+          sleep 1
+        done
+        echo "postgres/redis did not come up within 60s — try: task logs -- db redis" >&2
+        exit 1
+
+  up:
+    desc: Start the whole stack in containers (db, redis, migrate, app, worker, beat, frontend)
+    deps: [env]
+    cmds:
+      # The frontend container installs its own node_modules into a named volume on
+      # first run, so this `up` can take a few minutes once — `task logs -- frontend`
+      # shows the progress.
+      - "{{.COMPOSE}} up -d"
+      - "{{.COMPOSE}} ps"
+      - |
+        echo
+        echo "  API       http://localhost:8000/docs"
+        echo "  Frontend  http://localhost:3000"
+        echo "            (the dev dashboard uses the real API; mock mode is opt-in)"
+        echo "  Mailpit (alert emails) http://localhost:8025"
+
+  down:
+    desc: Stop the stack, keeping data
+    cmds:
+      - "{{.COMPOSE}} down"
+
+  nuke:
+    desc: Stop the stack and DELETE the Postgres and Redis volumes
+    prompt: This destroys the local database and Redis data. Continue?
+    cmds:
+      - "{{.COMPOSE}} down -v"
+
+  restart:
+    desc: Restart the app, worker, beat and frontend containers
+    cmds:
+      - "{{.COMPOSE}} restart app worker beat frontend"
+
+  ps:
+    desc: Show container status
+    cmds:
+      - "{{.COMPOSE}} ps -a"
+
+  logs:
+    desc: 'Follow container logs (default: app worker) — task logs -- worker beat'
+    cmds:
+      - "{{.COMPOSE}} logs -f {{.CLI_ARGS | default \"app worker\"}}"
+
+  # ── Migrations ──────────────────────────────────────────────────────────────
+
+  migrate:
+    desc: Apply migrations to head (from the host, against the Compose database)
+    cmds:
+      - uv run alembic upgrade head
+
+  migrate:status:
+    desc: Show the revision the database is on versus head on disk
+    cmds:
+      - |
+        echo
+        echo "── migrations ───────────────────────────────────────────"
+        # A connection failure and an unstamped database both print nothing, so
+        # split them on alembic's exit code rather than on empty output.
+        if out=$(uv run alembic current 2>/dev/null); then
+          rev=$(echo "$out" | awk 'NF{print $1}' | tail -1)
+          echo "  database:  ${rev:-<empty — nothing applied yet, run: task migrate>}"
+        else
+          echo "  database:  <unreachable — is Postgres up? run: task deps>"
+        fi
+        head=$(uv run alembic heads 2>/dev/null | awk 'NF{print $1}' | tail -1)
+        echo "  disk head: ${head:-<unreadable — run: task sync>}"
+
+  migrate:new:
+    desc: Autogenerate a revision — task migrate:new -- "add replay jobs"
+    preconditions:
+      - sh: '[ -n "{{.CLI_ARGS}}" ]'
+        msg: 'needs a message: task migrate:new -- "add replay jobs"'
+    cmds:
+      # Review the generated file before committing: autogenerate does not detect
+      # every change (server defaults, constraint renames, index type changes).
+      - uv run alembic revision --autogenerate -m "{{.CLI_ARGS}}"
+
+  migrate:down:
+    desc: Roll back one revision
+    cmds:
+      - uv run alembic downgrade -1
+
+  migrate:stamp:
+    desc: Record the database as being at head WITHOUT running any migration
+    summary: |
+      Only correct when the schema already matches head but alembic_version does
+      not know it — a database built by an older create_all path, or one restored
+      from a dump that dropped the version table. On any other database this
+      silently skips real migrations. `task migrate:debug` tells you which case
+      you are in.
+    prompt: Stamp the database as head without applying anything?
+    cmds:
+      - uv run alembic stamp head
+
+  migrate:run:
+    desc: Run the one-shot migrate container again (fresh container, clean logs)
+    cmds:
+      - "{{.COMPOSE}} run --rm migrate"
+
+  migrate:logs:
+    desc: Show the migrate container's logs (all runs, oldest first)
+    # Deliberately no -f: migrate is one-shot and has already exited, so following
+    # it just hangs on a container that will never write another line.
+    cmds:
+      - 'docker logs hookforge_migrate 2>&1 || echo "no migrate container — run: task up"'
+
+  migrate:debug:
+    desc: Diagnose the migrate container — last run only, plus what the database actually says
+    summary: |
+      `docker logs hookforge_migrate` concatenates every run of the container, so a
+      DuplicateTableError from hours ago keeps reappearing long after it was fixed
+      and looks like a live failure. This task shows only the most recent run, then
+      the ground truth alongside it: the revision recorded in alembic_version, head
+      on disk, and the tables that actually exist.
+    cmds:
+      - |
+        echo "── container ────────────────────────────────────────────"
+        if ! docker info >/dev/null 2>&1; then
+          echo "  Docker daemon not reachable — start Docker Desktop, then: task up"
+          exit 0
+        fi
+        if ! docker ps -a --filter "name=hookforge_migrate" | tail -n +2 | grep -q .; then
+          echo "  no migrate container — run: task up"
+          exit 0
+        fi
+        docker ps -a --filter "name=hookforge_migrate" | sed 's/^/  /'
+
+        # --since the container's own StartedAt is what separates this run from the
+        # ones stacked behind it. Parsed with python rather than `docker inspect
+        # --format` because that flag takes a Go template, and Task would expand
+        # the braces itself before docker ever saw them.
+        started=$(docker inspect hookforge_migrate 2>/dev/null \
+          | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["State"]["StartedAt"])' 2>/dev/null || true)
+
+        echo
+        echo "── last run only ────────────────────────────────────────"
+        if [ -n "$started" ]; then
+          docker logs --since "$started" hookforge_migrate 2>&1 | tail -40 | sed 's/^/  /'
+        else
+          docker logs --tail 40 hookforge_migrate 2>&1 | sed 's/^/  /'
+        fi
+
+        echo
+        echo "── alembic: database versus disk ────────────────────────"
+        db=$(docker exec hookforge_db psql -U "${DB_USER:-hookforge}" -d "${DB_NAME:-hookforge_db}" \
+          -tAc 'select version_num from alembic_version' 2>/dev/null || true)
+        head=$(uv run alembic heads 2>/dev/null | awk 'NF{print $1}' | tail -1)
+        tables=$(docker exec hookforge_db psql -U "${DB_USER:-hookforge}" -d "${DB_NAME:-hookforge_db}" \
+          -tAc "select count(*) from information_schema.tables where table_schema='public'" 2>/dev/null || echo 0)
+        echo "  alembic_version: ${db:-<empty>}"
+        echo "  head on disk:    ${head:-<unreadable>}"
+        echo "  public tables:   ${tables}"
+
+        echo
+        echo "── diagnosis ────────────────────────────────────────────"
+        if [ -z "$head" ]; then
+          echo "  Could not read head from alembic/versions — is the venv synced? (task sync)"
+        elif [ -z "$db" ] && [ "${tables:-0}" -gt 1 ]; then
+          echo "  The schema exists but alembic_version is empty, so \`upgrade head\` starts"
+          echo "  from the baseline and dies on the first CREATE TABLE:"
+          echo "      DuplicateTableError: relation \"users\" already exists"
+          echo "  If the schema already matches head:  task migrate:stamp"
+          echo "  To rebuild from scratch instead:     task nuke && task setup"
+        elif [ -z "$db" ]; then
+          echo "  Empty database, nothing applied yet — run: task migrate"
+        elif [ "$db" = "$head" ]; then
+          echo "  Up to date at $db. Any traceback above this line is from an earlier"
+          echo "  run of the container, not the current one."
+        else
+          echo "  Behind head ($db -> $head) — run: task migrate"
+        fi
+
+  # ── Dev servers ─────────────────────────────────────────────────────────────
+
+  dev:
+    desc: Run the API with reload on http://localhost:8000/docs
+    cmds:
+      - uv run uvicorn presentation.api.main:app --app-dir src --reload
+
+  worker:
+    desc: Run a Celery worker on the host
+    cmds:
+      - "{{.CELERY}} worker --loglevel=info"
+
+  beat:
+    desc: Run Celery beat on the host
+    cmds:
+      - "{{.CELERY}} beat --loglevel=info"
+
+  # ── Shells ──────────────────────────────────────────────────────────────────
+
+  psql:
+    desc: Open a psql shell on the Compose database
+    interactive: true
+    cmds:
+      - docker exec -it hookforge_db psql -U "${DB_USER:-hookforge}" -d "${DB_NAME:-hookforge_db}"
+
+  redis-cli:
+    desc: Open a redis-cli shell on the Compose Redis
+    interactive: true
+    cmds:
+      - docker exec -it hookforge_redis redis-cli
+
+  # ── Tests and quality gates ─────────────────────────────────────────────────
+
+  sync:
+    desc: Install/refresh the Python dependencies
+    cmds:
+      - uv sync
+
+  test:
+    desc: Unit tests — fast, no DB or Redis
+    cmds:
+      - uv run pytest -m "not integration" {{.CLI_ARGS}}
+
+  test:int:
+    desc: Integration tests against the real Postgres + Redis
+    # The integration conftest creates its own ${DB_NAME}_test database and runs
+    # `alembic upgrade head` on it once per session, so only the servers are needed.
+    deps: [deps]
+    cmds:
+      - uv run pytest -m integration {{.CLI_ARGS}}
+
+  test:sec:
+    desc: Security-regression tests (tenant isolation, RBAC, SSRF, headers)
+    deps: [deps]
+    cmds:
+      - uv run pytest -m security {{.CLI_ARGS}}
+
+  test:all:
+    desc: The whole Python suite
+    deps: [deps]
+    cmds:
+      - uv run pytest {{.CLI_ARGS}}
+
+  lint:
+    desc: ruff check + ruff format --check
+    cmds:
+      - uv run ruff check .
+      - uv run ruff format --check .
+
+  fmt:
+    desc: Apply ruff format and ruff's autofixes
+    cmds:
+      - uv run ruff format .
+      - uv run ruff check --fix .
+
+  types:
+    desc: mypy over src/
+    cmds:
+      - uv run mypy src/
+
+  hooks:
+    desc: Run every pre-commit hook over the whole tree
+    cmds:
+      - uv run pre-commit run --all-files
+
+  check:
+    desc: Everything CI runs for the service — lint, types, unit tests, contract
+    cmds:
+      - task: lint
+      - task: types
+      - task: test
+      - task: contract:check
+
+  # ── API contract ────────────────────────────────────────────────────────────
+
+  contract:
+    desc: Regenerate openapi.json from the app (commit it with the change)
+    cmds:
+      - uv run python scripts/export_openapi.py
+
+  contract:check:
+    desc: Fail if openapi.json has drifted from the routes (what CI enforces)
+    cmds:
+      - uv run python scripts/export_openapi.py --check
+
+  # ── Frontend ────────────────────────────────────────────────────────────────
+
+  fe:setup:
+    desc: Install frontend dependencies
+    dir: frontend
+    cmds:
+      - npm ci
+
+  fe:dev:
+    desc: Next dev server against the live API
+    dir: frontend
+    cmds:
+      - npm run dev
+
+  fe:mock:
+    desc: Next dev server against the mock API (no backend needed)
+    dir: frontend
+    cmds:
+      - npm run dev:mock
+
+  fe:test:
+    desc: Vitest unit tests
+    dir: frontend
+    cmds:
+      - npm test -- {{.CLI_ARGS}}
+
+  fe:e2e:
+    desc: Playwright end-to-end tests
+    dir: frontend
+    cmds:
+      - npm run test:e2e -- {{.CLI_ARGS}}
+
+  fe:e2e:setup:
+    desc: Download the Playwright browser fe:e2e needs
+    dir: frontend
+    cmds:
+      - npx playwright install --with-deps chromium
+
+  fe:lint:
+    desc: ESLint
+    dir: frontend
+    cmds:
+      - npm run lint
+
+  fe:fmt:
+    desc: Prettier write + ESLint autofix
+    dir: frontend
+    cmds:
+      - npm run format
+      - npm run lint:fix
+
+  fe:types:
+    desc: tsc --noEmit
+    dir: frontend
+    cmds:
+      - npm run typecheck
+
+  fe:build:
+    desc: Production Next build
+    dir: frontend
+    cmds:
+      - npm run build
+
+  fe:api:
+    desc: Regenerate the typed API client from openapi.json
+    # Sourced from the repo-root openapi.json, so run `task contract` first if the
+    # routes changed — frontend.yml fails on drift between the two.
+    dir: frontend
+    cmds:
+      - npm run gen:api
+
+  fe:storybook:
+    desc: Storybook on http://localhost:6006
+    dir: frontend
+    cmds:
+      - npm run storybook
+
+  fe:check:
+    desc: Everything frontend CI runs — types, lint, format, unit tests, build
+    dir: frontend
+    cmds:
+      - npm run typecheck
+      - npm run lint
+      - npm run format:check
+      - npm test
+      - npm run build
+
+  # ── SDKs ────────────────────────────────────────────────────────────────────
+
+  sdk:py:
+    desc: Lint, typecheck and test the Python SDK
+    dir: sdks/python
+    cmds:
+      - uv sync
+      - uv run ruff check .
+      - uv run ruff format --check .
+      - uv run mypy
+      - uv run pytest
+
+  sdk:js:
+    desc: Format-check, typecheck, test and build the JS SDK
+    dir: sdks/javascript
+    cmds:
+      - npm ci
+      - npm run format
+      - npm run typecheck
+      - npm test
+      - npm run build
+
+  # ── Docs and deployment ─────────────────────────────────────────────────────
+
+  docs:
+    desc: Serve the documentation site on http://localhost:8001
+    cmds:
+      - uv run --no-project --with mkdocs-material mkdocs serve -a localhost:8001
+
+  docs:build:
+    desc: Build the docs site the way CI does (strict — warnings fail)
+    cmds:
+      - uv run --no-project --with mkdocs-material mkdocs build --strict
+
+  image:
+    desc: Build the service container image
+    cmds:
+      - docker build -f docker/Dockerfile -t hookforge:dev .
+
+  helm:lint:
+    desc: Lint the Helm chart against both CI value scenarios
+    cmds:
+      - helm lint deploy/helm/hookforge -f deploy/helm/hookforge/ci/external-db-values.yaml --strict
+      - helm lint deploy/helm/hookforge -f deploy/helm/hookforge/ci/in-cluster-values.yaml --strict
+
+  # ── Validation (disposable environments only — see AGENTS.md §8) ──────────────
+  # These never use the dev stack or .env connection settings: each suite creates and removes
+  # its own throwaway containers. Used by humans, by the hookforge-validate skill and by agents.
+
+  validate:backend:
+    desc: "Validate backend: ruff, format, mypy, unit tests, OpenAPI/signature drift"
+    cmds: [bash scripts/validate/backend.sh]
+
+  validate:integration:
+    desc: Integration tests against disposable Postgres 16 + Redis 7 containers
+    cmds: [bash scripts/validate/integration.sh]
+
+  validate:frontend:
+    desc: "Validate frontend in node:22: typecheck, lint, Prettier, Vitest, build, bundle checks"
+    cmds: [bash scripts/validate/frontend.sh]
+
+  validate:e2e:
+    desc: Playwright e2e (Chromium) in node:22-bookworm
+    cmds: [bash scripts/validate/e2e.sh]
+
+  validate:sdk:
+    desc: JS SDK on Node 22 (its floor) + Python SDK + examples, contract drift, Node-floor check
+    cmds: [bash scripts/validate/sdk.sh]
+
+  validate:security:
+    desc: pip-audit, npm audit (SDK + frontend), vendored-skill integrity, agent-guard tests
+    cmds: [bash scripts/validate/security.sh]
+
+  validate:all:
+    desc: Every validation suite with a summary (non-zero on any failure)
+    cmds: [bash scripts/validate/all.sh]
+
+  # ── Specs and agent tooling ────────────────────────────────────────────────────
+
+  spec:
+    desc: "Project-local OpenSpec CLI (telemetry off), e.g. task spec -- list --specs"
+    cmds:
+      - 'bash scripts/openspec.sh {{.CLI_ARGS}}'
+
+  spec:validate:
+    desc: OpenSpec strict validation + Gate S status of open changes
+    cmds: [bash scripts/validate/specs.sh]
+
+  spec:gate:
+    desc: "Is Gate S open for a change? e.g. task spec:gate -- add-delivery-retry-jitter"
+    cmds:
+      - 'python3 scripts/agents/check_change_approved.py {{.CLI_ARGS}}'
+
+  agents:check:
+    desc: Agent guard tests, vendored BMAD integrity, Codex rule self-test
+    cmds:
+      - uv run pytest tests/tooling -q -p no:cacheprovider
+      - python3 scripts/agents/verify_vendored_skills.py
+      - |
+        CODEX="$(command -v codex || echo /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex)"
+        if [ -x "$CODEX" ]; then
+          "$CODEX" execpolicy check --rules .codex/rules/hookforge.rules -- git push origin main | grep -q forbidden && echo "codex rules: git push forbidden (OK)"
+        else
+          echo "codex CLI not found: rule self-test skipped"
+        fi

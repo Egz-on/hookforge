@@ -1,0 +1,43 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.4.4
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy
+        entry: uv run mypy
+        language: system
+        types: [python]
+
+  # The frontend deliberately has no husky. `pre-commit` already owns
+  # `.git/hooks/pre-commit` for the Python side, and a second manager would
+  # overwrite it — whichever one installed last would silently be the only one
+  # running. One manager, two toolchains.
+  #
+  # Both hooks receive repository-relative paths and are run from `frontend/`,
+  # because that is where the flat ESLint config lives and where
+  # `eslint-plugin-boundaries` expects the working directory to be: it types a
+  # file by its path relative to the process cwd, so linting from the repository
+  # root would put every file outside every layer.
+  - repo: local
+    hooks:
+      - id: frontend-eslint
+        name: eslint (frontend)
+        entry: bash -c 'cd frontend && exec npx eslint --fix --no-warn-ignored "${@#frontend/}"' --
+        language: system
+        files: ^frontend/.*\.(ts|tsx|mjs)$
+        exclude: ^frontend/(node_modules|\.next|storybook-static)/
+        pass_filenames: true
+
+      - id: frontend-prettier
+        name: prettier (frontend)
+        entry: bash -c 'cd frontend && exec npx prettier --write --ignore-unknown "${@#frontend/}"' --
+        language: system
+        files: ^frontend/
+        exclude: ^frontend/(node_modules|\.next|storybook-static)/
+        pass_filenames: true

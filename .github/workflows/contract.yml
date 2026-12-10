@@ -1,0 +1,88 @@
+# .github/workflows/contract.yml
+# Anti-drift gate: the committed openapi.json must equal what the app exports.
+# The Python models, TypeScript types, and Postman collection all derive from
+# this file, so a stale contract would silently desync every SDK.
+name: Contract
+
+on:
+  push:
+    branches: [main]
+    # app.openapi() output is a function of the routes (src/**) AND the pinned
+    # FastAPI/Pydantic versions (uv.lock / pyproject.toml / .python-version) —
+    # a dep bump can change schema emission, so those inputs gate the check too.
+    paths:
+      - "src/**"
+      - "scripts/export_openapi.py"
+      - "scripts/generate_signature_vectors.py"
+      - "openapi.json"
+      - "sdks/signature-vectors.json"
+      - "uv.lock"
+      - "pyproject.toml"
+      - ".python-version"
+      - "sdks/javascript/src/types.ts"
+      - "sdks/javascript/package.json"
+      - "sdks/javascript/package-lock.json"
+      - ".github/workflows/contract.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "scripts/export_openapi.py"
+      - "scripts/generate_signature_vectors.py"
+      - "openapi.json"
+      - "sdks/signature-vectors.json"
+      - "uv.lock"
+      - "pyproject.toml"
+      - ".python-version"
+      - "sdks/javascript/src/types.ts"
+      - "sdks/javascript/package.json"
+      - "sdks/javascript/package-lock.json"
+      - ".github/workflows/contract.yml"
+
+jobs:
+  openapi-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        # --frozen installs exactly the committed lock, so CI's export uses the
+        # same dependency versions the contract was generated against.
+        run: uv sync --frozen
+
+      - name: Fail if openapi.json is out of date
+        run: uv run python scripts/export_openapi.py --check
+
+      - name: Fail if signature-vectors.json is out of date
+        # Cross-SDK anti-drift: both SDKs verify these server-produced vectors.
+        run: uv run python scripts/generate_signature_vectors.py --check
+
+  # The JS SDK's wire types are generated from openapi.json; regenerate and diff so
+  # they can't silently go stale relative to the committed contract.
+  js-types-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: sdks/javascript/package-lock.json
+
+      - name: Install JS SDK deps
+        working-directory: sdks/javascript
+        run: npm ci
+
+      - name: Regenerate wire types from openapi.json
+        working-directory: sdks/javascript
+        run: npm run codegen
+
+      - name: Fail if src/types.ts drifted
+        run: git diff --exit-code sdks/javascript/src/types.ts

@@ -1,0 +1,37 @@
+image:
+  repository: registry.example.test/hookforge
+# Validation scenario: production-shaped install with an external DB/Redis and all
+# optional features on (ingress, HPA, PDB, ServiceMonitor, NetworkPolicy).
+externalDatabase:
+  host: postgres.internal.example.com
+  password: super-secret-pw
+externalRedis:
+  host: redis.internal.example.com
+  password: redis-pw
+secrets:
+  authSecretKey: test-only-auth-secret
+  sentryDsn: https://public@sentry.example.com/1
+  smtp:
+    username: mailer
+    password: mail-pw
+config:
+  publicBaseUrl: https://dashboard.example.test
+  metrics:
+    enabled: true
+  smtp:
+    host: smtp.example.com
+    fromAddr: alerts@example.com
+ingress:
+  enabled: true
+  host: hooks.example.com
+app:
+  autoscaling:
+    enabled: true
+worker:
+  autoscaling:
+    enabled: true
+metrics:
+  serviceMonitor:
+    enabled: true
+  networkPolicy:
+    enabled: true

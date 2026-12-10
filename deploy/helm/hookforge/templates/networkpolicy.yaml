@@ -1,0 +1,30 @@
+{{- if .Values.metrics.networkPolicy.enabled -}}
+{{/*
+Lock the worker's dedicated metrics port to the monitoring namespace (faza6 §K). The
+worker needs no other inbound traffic, so this default-denies everything else to it.
+The API's /metrics shares the API port, so it can't be isolated at L3 here — it is blocked
+at the Ingress instead (ingress.denyMetricsPath) and scraped over the ClusterIP Service,
+while the API port itself stays reachable for the Ingress.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "hookforge.fullname" . }}-worker-metrics
+  labels:
+    {{- include "hookforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "hookforge.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            {{- toYaml .Values.metrics.networkPolicy.monitoringNamespaceSelector | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.config.metrics.workerPort }}
+{{- end -}}

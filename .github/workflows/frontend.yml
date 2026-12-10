@@ -1,0 +1,158 @@
+# .github/workflows/frontend.yml
+name: Frontend CI
+
+# Separate from `ci.yml` (the Python engine) rather than a job inside it: the two
+# share no toolchain, no cache and no failure mode, and a frontend-only PR should
+# not queue a Postgres service to find out that a button lost its label.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - "openapi.json"
+      - ".github/workflows/frontend.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - "openapi.json"
+      - ".github/workflows/frontend.yml"
+
+defaults:
+  run:
+    working-directory: frontend
+
+jobs:
+  # Ordered cheapest-first: a type error should not wait for a production build.
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          # `defaults.run.working-directory` does not apply to an action's own
+          # inputs, so the lockfile is named from the repository root.
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # `next lint` was removed in Next 16; the boundaries plugin runs here.
+      - name: Lint
+        run: npm run lint
+
+      - name: Format
+        run: npm run format:check
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Only the browser the suite has a project for. `--with-deps` pulls the
+      # system libraries the runner image does not ship.
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      # `playwright.config.ts` builds and serves the app itself — e2e runs
+      # against a production build, because the theme boot and the font pipeline
+      # behave differently under the dev overlay.
+      - name: Playwright
+        run: npm run test:e2e
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report
+          path: frontend/playwright-report/
+          retention-days: 7
+
+  # The Phase 6 performance ratchet: the bundle budget and the Lighthouse CWV
+  # assertions are merge blockers, not dashboards. A budget that only reports
+  # is a budget that only ever grows.
+  budgets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # `size-limit` measures the gzipped client chunks against the budget in
+      # package.json. Raising the budget is a reviewed diff, which is the point.
+      - name: Bundle budget
+        run: npm run size
+
+      # The build output must never carry a secret shape: signing secrets,
+      # raw API keys, or a three-segment JWT. The mock layer is folded out of
+      # production bundles, so any hit here is a real leak, not a fixture.
+      - name: Secret-shape scan of the client bundle
+        run: |
+          if grep -rEoh "whsec_[A-Za-z0-9_-]+|hf_(live|inv|key)_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}" .next/static; then
+            echo "::error::A secret-shaped string is present in the client bundle."
+            exit 1
+          fi
+
+      - name: Lighthouse (Core Web Vitals gate)
+        run: npm run lhci
+
+  # `lib/api/schema.d.ts` is generated from `openapi.json` and committed, so the
+  # typed client can be read and reviewed. That only stays honest if a contract
+  # change without a regeneration is a red build.
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Regenerate the API client
+        run: npm run gen:api
+
+      # `git status`, not `git diff --exit-code`: if the generated file were ever
+      # deleted or left untracked, a diff would report nothing and this gate
+      # would pass on a client that is not in the repository at all.
+      - name: Fail if the checked-in client drifted from openapi.json
+        run: |
+          if [ -n "$(git status --porcelain -- lib/api/schema.d.ts)" ]; then
+            echo "::error::lib/api/schema.d.ts is stale. Run 'npm run gen:api' in frontend/ and commit the result."
+            git --no-pager diff -- lib/api/schema.d.ts
+            exit 1
+          fi

@@ -1,0 +1,1291 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   "Warm Editorial" tokens — the single source of truth.
+   Components reference token utilities (bg-panel, text-muted, …) or var(--…);
+   no component ever hard-codes a hex.
+
+   Two themes, both first-class: "Paper" (light, the default — see
+   `features/theme/theme-script.ts`) and "Ink" (dark). `:root` carries Ink so
+   that anything rendered outside a `[data-theme]` still has every token.
+
+   Every text/surface pairing below was measured, not eyeballed: text, muted,
+   faint and accent-text clear 4.5:1 on all three surfaces; each status label
+   clears 4.5:1 on its own 16% tint (the StatusPill); fills clear 4.5:1 against
+   the ink written on them; accent and status dots clear 3:1 as non-text.
+   --------------------------------------------------------------------------- */
+
+:root {
+  color-scheme: dark;
+
+  /* Ink: warm near-black, never blue-black. */
+  --ink: #14110f;
+  --panel: #1c1815;
+  --raised: #241f1b;
+  --hairline: #3a312a;
+
+  --text: #f2ebe0;
+  --muted: #b4a898;
+  /* `--faint` carries real small text (captions, node labels, step numbers,
+     the footer copyright), so it clears 4.5:1 on every surface, not just one. */
+  --faint: #958a7d;
+
+  /* Oxblood is the brand's *flow* colour. On Ink it lifts to a crimson: a true
+     oxblood disappears on a dark ground. Cream on the fill is 4.8:1. */
+  --accent: #c23b36;
+  --accent-ink: #fbf3ea;
+  /* Accent-as-*text* is a different contrast problem from accent-as-fill: a
+     fill is judged against the ink written on it, text against the surface
+     behind it. The fill reaches only ~3.5:1 as text here, so text lifts. */
+  --accent-text: #e8706a;
+
+  /* The editorial inverted pill: cream on Ink, ink on Paper. */
+  --secondary: #f2ebe0;
+  --secondary-ink: #14110f;
+
+  /* Failed is deliberately brighter and more saturated than the accent, so an
+     error never reads as brand colour — and it always travels with its label.
+     Signal colours double as plain text in places, so each clears 4.5:1 on
+     every surface. */
+  --status-success: #5dae6a;
+  --status-pending: #7fa6e0;
+  --status-retrying: #d9a441;
+  --status-failed: #ff5a47;
+
+  /* The *label* variant of each status, for text on that status's own 16% tint
+     (the StatusPill) — a much tighter contrast problem than a dot on the page. */
+  --status-success-text: #6cc07a;
+  --status-pending-text: #8fb3ea;
+  --status-retrying-text: #e2b14f;
+  --status-failed-text: #ff7566;
+
+  /* Ink written on a `--status-failed` fill: dark here, white on Paper. */
+  --danger-ink: #14110f;
+
+  --focus-ring: var(--accent);
+  --shadow: 0 1px 0 rgba(255, 244, 230, 0.03) inset, 0 24px 60px -28px rgba(0, 0, 0, 0.75);
+
+  /* Motion. Theme-independent, so they live only here. The built-in CSS
+     keywords are too weak to read as intentional; these are the three curves
+     the whole product moves on. WAAPI callers mirror them in
+     `components/ui/motion.ts` (keyframe options cannot read a var). */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1); /* entering, exiting, UI response */
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1); /* moving across the screen */
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1); /* sheets and drawers */
+
+  /* Duration scale. UI stays under 300ms; `--dur-editorial` is marketing only. */
+  --dur-press: 140ms; /* :active feedback */
+  --dur-fast: 150ms; /* menus, popovers, exits, hover colour */
+  --dur-base: 200ms; /* dialogs, toasts, entrances */
+  --dur-slow: 300ms; /* the ceiling for console UI */
+  --dur-editorial: 600ms; /* landing-page reveals only */
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Paper: warm, never white-white. Raised surfaces get *lighter*, like a
+     sheet laid on the desk. */
+  --ink: #f6f1e9;
+  --panel: #fbf8f2;
+  --raised: #fffdf8;
+  --hairline: #e2d8c8;
+
+  --text: #1a1613;
+  --muted: #5c5249;
+  --faint: #6f655b;
+
+  /* True oxblood. Dark enough that the fill doubles as its own text colour
+     (8+:1 on Paper), so `--accent-text` and `--accent` coincide here. */
+  --accent: #8e1b1b;
+  --accent-ink: #fbf3ea;
+  --accent-text: #8e1b1b;
+
+  --secondary: #1a1613;
+  --secondary-ink: #fbf3ea;
+
+  /* The signal colours double as plain text in places (the live feed, a
+     menu's destructive item), so on Paper they clear 4.5:1 on every surface,
+     not just the 3:1 a dot needs. */
+  --status-success: #2b773b;
+  --status-pending: #2f5a9a;
+  --status-retrying: #8f5d00;
+  --status-failed: #c8281d;
+
+  --status-success-text: #24622f;
+  --status-pending-text: #294f87;
+  --status-retrying-text: #7e5200;
+  --status-failed-text: #b0231a;
+
+  --danger-ink: #ffffff;
+
+  /* Warm-tinted, barely there: editorial depth comes from hairlines, not drop
+     shadows. */
+  --shadow: 0 1px 2px rgba(60, 40, 20, 0.05), 0 20px 48px -30px rgba(60, 40, 20, 0.22);
+}
+
+/* `inline` keeps the var reference intact, so utilities re-resolve against
+   whatever [data-theme] is active — runtime theme switching, no rebuild. */
+@theme inline {
+  --color-ink: var(--ink);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-hairline: var(--hairline);
+
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-text: var(--accent-text);
+  --color-secondary: var(--secondary);
+  --color-secondary-ink: var(--secondary-ink);
+  --color-danger-ink: var(--danger-ink);
+
+  --color-success: var(--status-success);
+  --color-pending: var(--status-pending);
+  --color-retrying: var(--status-retrying);
+  --color-failed: var(--status-failed);
+
+  --color-success-text: var(--status-success-text);
+  --color-pending-text: var(--status-pending-text);
+  --color-retrying-text: var(--status-retrying-text);
+  --color-failed-text: var(--status-failed-text);
+
+  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
+  --font-sans: var(--font-geist), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+
+  --shadow-panel: var(--shadow);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background: var(--ink);
+    color: var(--text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overflow-x: hidden;
+  }
+
+  a {
+    color: var(--accent-text);
+    text-decoration: none;
+    transition: opacity 0.15s ease;
+  }
+
+  a:hover {
+    opacity: 0.78;
+  }
+
+  /* A link inside a run of prose is otherwise told apart from the text around it
+     by colour alone, which is WCAG 1.4.1 — and not marginally: the accent against
+     `--muted` measures 1.38:1 in dark and 1.11:1 in light, where the rule wants
+     3:1 before colour is allowed to carry the distinction by itself. The e2e axe
+     sweep caught it on the auth cards' alt-action line.
+
+     Scoped to unclassed anchors, because that is what a prose link *is* here:
+     every other link in the app — the skip link, the sidebar items, the marketing
+     nav, `LinkButton`, the wordmark — is a control that already carries its own
+     styling and its own non-colour affordance, and underlining those would be
+     noise. The consequence worth knowing is that giving a prose link a class
+     turns this off again; `tests/e2e/a11y.spec.ts` is what notices. */
+  a:not([class]) {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+    color: var(--text);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+}
+
+/* B1 under reduced motion: the gentler variant the plan asks for, a 200ms
+   fade of the value and nothing that moves. The hairline is simply drawn.
+   A separate query rather than an override of the rule above, so neither
+   can strand the other's start state. */
+@media (prefers-reduced-motion: reduce) {
+  .hf-secret-reveal {
+    transition: opacity var(--dur-base) var(--ease-out);
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Motion. Every animation lives behind `prefers-reduced-motion: no-preference`,
+   so the reduced-motion path is the *absence* of a rule rather than an override
+   — nothing can leave an element stuck at opacity 0.
+   --------------------------------------------------------------------------- */
+
+@keyframes hf-blink {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes hf-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* One ring out of a status dot when its row arrives. Never looped: a looping
+   pulse on a live board is decoration that never stops asking for attention. */
+@keyframes hf-ring {
+  from {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+/* Exits. `to`-only, so each one leaves from wherever the element actually is —
+   a dialog closed mid-entrance shrinks from its half-grown scale rather than
+   snapping to full size first. Keyframes, not transitions, because Radix's
+   Presence keeps a closing element mounted only until its `animationend`; a
+   close cannot be re-triggered mid-flight, so the restart-from-zero cost of a
+   keyframe never applies. Faster than the entrances they mirror (150ms vs
+   200ms): leaving is the system's response, and it should not linger. */
+@keyframes hf-exit-fade {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes hf-exit-pop {
+  to {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+/* A toast leaves through the edge it entered from (it eases in from 12px right). */
+@keyframes hf-exit-toast {
+  to {
+    opacity: 0;
+    translate: 0.75rem 0;
+  }
+}
+
+/* A swiped toast carries on from where the finger let go, out past its own
+   width — a percentage, so it clears the edge whatever the toast's size. */
+@keyframes hf-exit-swipe {
+  from {
+    translate: var(--radix-toast-swipe-end-x, 0px) 0;
+  }
+  to {
+    opacity: 0;
+    translate: 100% 0;
+  }
+}
+
+/* Rolling digits (`RollingNumber`). Every character is the same fixed-height
+   cell so digits — clipped 0–9 strips — and punctuation share one baseline. */
+.hf-roll {
+  display: inline-flex;
+  align-items: flex-start;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+}
+
+.hf-roll > span {
+  display: inline-block;
+  height: 1.15em;
+  line-height: 1.15em;
+}
+
+.hf-roll-digit {
+  overflow: hidden;
+  text-align: center;
+}
+
+.hf-roll-strip {
+  display: block;
+  white-space: pre;
+}
+
+/* Press feedback for buttons and pill controls: a subtle scale on :active, so
+   the control visibly hears the click. Owns the element's whole `transition`
+   (colour, background, border and the hover brightness included) — don't pair
+   it with a `transition-*` utility, which would replace this list. Hover
+   colour is gated to real pointers by Tailwind v4's `hover:` already. */
+.hf-press {
+  transition:
+    color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    filter var(--dur-fast) ease;
+}
+
+/* Light, not motion: the accent glow behind a hero panel. */
+.hf-glow {
+  background-image: radial-gradient(
+    80% 120% at 0% 0%,
+    color-mix(in srgb, var(--accent) 14%, transparent),
+    transparent 60%
+  );
+}
+
+/* Backdrop grid behind the hero. */
+.hf-grid {
+  background-image:
+    linear-gradient(var(--hairline) 1px, transparent 1px),
+    linear-gradient(90deg, var(--hairline) 1px, transparent 1px);
+  background-size: 40px 40px;
+  opacity: 0.5;
+  -webkit-mask-image: radial-gradient(120% 80% at 50% 0%, #000 20%, transparent 72%);
+  mask-image: radial-gradient(120% 80% at 50% 0%, #000 20%, transparent 72%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Blinking status dots and the terminal caret. */
+  .hf-blink {
+    animation: hf-blink 1.6s ease-in-out infinite;
+  }
+
+  .hf-blink-fast {
+    animation: hf-blink 1.2s ease-in-out infinite;
+  }
+
+  .hf-caret {
+    animation: hf-blink 1.1s step-end infinite;
+  }
+
+  /* Opacity, scale and translate ride along so a control that also has a
+     `starting:` entrance (the new-outcomes pill) still eases in. */
+  .hf-press {
+    transition:
+      color var(--dur-fast) ease,
+      background-color var(--dur-fast) ease,
+      border-color var(--dur-fast) ease,
+      filter var(--dur-fast) ease,
+      transform var(--dur-press) var(--ease-out),
+      opacity var(--dur-base) var(--ease-out),
+      scale var(--dur-base) var(--ease-out),
+      translate var(--dur-base) var(--ease-out);
+  }
+
+  /* Pointer presses only. A keyboard press (Space/Enter) also matches
+     `:active`, and keyboard-initiated actions get no motion; a button reached
+     by keyboard is the one wearing `:focus-visible`. */
+  .hf-press:active:not(:focus-visible) {
+    transform: scale(0.97);
+  }
+
+  /* Overlay exits — see the keyframes above. Keyed to Radix's own
+     `data-state`, so nothing here runs until the primitive says it is
+     closing. Under reduced motion no rule matches, there is no animation for
+     Presence to wait on, and the element unmounts in the same frame. */
+  .hf-exit-fade[data-state="closed"] {
+    animation: hf-exit-fade var(--dur-fast) var(--ease-out) forwards;
+  }
+
+  .hf-exit-pop[data-state="closed"] {
+    animation: hf-exit-pop var(--dur-fast) var(--ease-out) forwards;
+  }
+
+  .hf-exit-toast[data-state="closed"] {
+    animation: hf-exit-toast var(--dur-fast) var(--ease-out) forwards;
+  }
+
+  /* Two attributes, so it outranks the plain close above. */
+  .hf-exit-toast[data-state="closed"][data-swipe="end"] {
+    animation: hf-exit-swipe var(--dur-fast) var(--ease-out) forwards;
+  }
+
+  /* C4: a theme switch crossfades the page once. The only view transition
+     the app starts is `changeTheme` in `features/theme/hooks/use-theme.tsx`,
+     which skips it under reduced motion and for keyboard switches, so this
+     tunes the root crossfade rather than scoping it. `ease` because it is a
+     colour change. The colours themselves still swap in one frame inside the
+     snapshot; nothing on the live page transitions. The group is listed too:
+     its UA animation keeps the default 250ms otherwise, and the transition
+     (with the page ignoring clicks) lasts as long as its longest part. */
+  ::view-transition-group(root),
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: var(--dur-base);
+    animation-timing-function: ease;
+  }
+
+  /* B1: the shown-once secret writes itself in once the dialog has settled
+     (the dialog enters over 200ms; 120ms in, it is visually there). The value
+     wipes in from the left while a hairline under the field draws from the
+     same edge: one gesture, both starting together. 400ms is past the 300ms
+     UI ceiling on purpose: this is the rare tier, seen once per credential,
+     and the slower wipe is what makes "this is the only time" register. Only
+     the value is clipped, never the Copy button beside it, so the field is
+     usable from its first frame. Transitions from `@starting-style`, so a new
+     secret (the content is keyed by it) replays and nothing else does. */
+  .hf-secret-reveal {
+    clip-path: inset(0);
+    transition: clip-path 400ms var(--ease-out) 120ms;
+
+    @starting-style {
+      clip-path: inset(0 100% 0 0);
+    }
+  }
+
+  .hf-secret-rule {
+    transform-origin: left;
+    transition: transform var(--dur-slow) var(--ease-out) 120ms;
+
+    @starting-style {
+      transform: scaleX(0);
+    }
+  }
+
+  /* B5: a first-run empty state (`<EmptyState entrance>`) rises in child by
+     child, in reading order: icon, title, description, action, 40ms apart.
+     Indexed by `nth-child` because the icon, description and action are all
+     optional, so the delay follows whatever actually rendered. Everything is
+     clickable from its first frame (opacity never gates pointer events), and
+     the whole group lands by 420ms on a surface seen a few times ever. */
+  .hf-empty-enter > * {
+    transition:
+      opacity var(--dur-slow) var(--ease-out),
+      translate var(--dur-slow) var(--ease-out);
+
+    @starting-style {
+      opacity: 0;
+      translate: 0 6px;
+    }
+  }
+
+  .hf-empty-enter > :nth-child(2) {
+    transition-delay: 40ms;
+  }
+
+  .hf-empty-enter > :nth-child(3) {
+    transition-delay: 80ms;
+  }
+
+  .hf-empty-enter > :nth-child(4) {
+    transition-delay: 120ms;
+  }
+
+  /* A value change rolls its digits into place — a transition, so a number
+     that changes again mid-roll retargets instead of restarting. */
+  .hf-roll-strip {
+    transition: transform 520ms var(--ease-out);
+  }
+
+  /* `background: inherit` takes the dot's own colour, set inline per state. */
+  .hf-ring::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: inherit;
+    animation: hf-ring 700ms var(--ease-out) both;
+  }
+
+  /* Above-the-fold: staged entrance on load. `both` fill holds the from-state
+     during the delay, so nothing flashes in before its turn. */
+  [data-enter] {
+    animation: hf-reveal 0.7s var(--ease-out) both;
+    animation-delay: var(--enter-delay, 0ms);
+  }
+
+  /* Below-the-fold: scroll-driven, so the landing route stays at zero JS
+     outside its two islands. Browsers without scroll-driven animations simply
+     render the final state. */
+  @supports (animation-timeline: view()) {
+    [data-reveal] {
+      animation: hf-reveal linear both;
+      animation-timeline: view();
+      /* Scroll-driven animations have no delay — stagger by shifting the range
+         instead, so grid siblings still land one after another. */
+      animation-range: entry calc(4% + var(--reveal-shift, 0%)) cover
+        calc(20% + var(--reveal-shift, 0%));
+    }
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Landing page motion ("Part E" of docs/frontend/motion-plan.md).
+
+   The home page is the one place motion goes all the way: it is seen rarely,
+   often once, and its job is to *explain* delivery. Everything here is CSS —
+   scroll-driven timelines and load-time keyframes — so the page needs no
+   JavaScript to move and is complete without it. Three rules hold throughout:
+
+   1. The base styles ARE the final state. A browser without scroll-driven
+      animations, a reader with reduced motion, and a JS-less crawler all get
+      the finished page, never an element parked at opacity 0.
+   2. Transform, opacity and clip-path only (plus `color` on a dozen words of
+      the manifesto, and a registered integer for the counters).
+   3. Everything that dims stays readable: dimmed large text keeps 3:1.
+   --------------------------------------------------------------------------- */
+
+/* The flow: one oxblood thread down the page's left margin, drawn as you read.
+   It sits in the gutter outside the 1200px column (and 10px in on narrow
+   screens, inside the 24px padding), so it never crosses content. */
+.hf-flow {
+  position: absolute;
+  inset-block: 0;
+  left: max(10px, calc(50% - 624px));
+  width: 1px;
+  pointer-events: none;
+  /* Clipped vertically only: the travelling head is a full-height box moved
+     down by its own height, and unclipped it would extend the page's
+     scrollable area by the same amount. */
+  overflow-x: visible;
+  overflow-y: clip;
+  view-timeline-name: --hf-flow;
+}
+
+.hf-flow-rail,
+.hf-flow-ink {
+  position: absolute;
+  inset: 0;
+}
+
+.hf-flow-rail {
+  background: var(--hairline);
+}
+
+.hf-flow-ink {
+  background: var(--accent);
+  transform-origin: top;
+}
+
+.hf-flow-head {
+  display: none;
+}
+
+/* Masked word rise (the hero headline). The clip box is padded so serif
+   descenders are not cut; the negative margin gives the line height back. */
+.hf-rise-mask {
+  display: inline-block;
+  overflow: clip;
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+  vertical-align: top;
+}
+
+.hf-rise {
+  display: inline-block;
+}
+
+/* Hairline rules that draw themselves in. */
+.hf-rule {
+  display: block;
+  height: 1px;
+  background: var(--accent);
+  transform-origin: left;
+}
+
+/* The pinned lifecycle (how-it-works). Base = the plain three-cell grid; the
+   diagram exists only in the enhanced, scroll-driven layout. */
+.hf-how-diagram,
+.hf-how-progress {
+  display: none;
+}
+
+/* Named view timelines, for animations whose element sits inside a scroll
+   container (or is a word in a larger subject) and so cannot use `view()`. */
+.hf-manifesto {
+  view-timeline-name: --hf-manifesto;
+}
+
+.hf-cta {
+  view-timeline-name: --hf-cta;
+}
+
+.hf-finale {
+  view-timeline-name: --hf-finale;
+}
+
+/* Counters that roll up on view. The registered integer is what lets a
+   keyframe interpolate a number; its *base* value is the real figure, so
+   anything that does not animate shows the truth. */
+@property --hf-count {
+  syntax: "<integer>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.hf-count {
+  --hf-count: var(--to);
+  counter-reset: hf-count var(--hf-count);
+  font-variant-numeric: tabular-nums;
+  /* The final figure's width, reserved up front: 0 → 256 grows from one digit
+     to three, and without this the suffix beside it would reflow on every
+     frame of the roll. Tabular figures make `ch` exact. */
+  display: inline-block;
+  min-width: calc(var(--digits, 1) * 1ch);
+}
+
+.hf-count::after {
+  content: counter(hf-count);
+}
+
+/* The event-type marquee. Two copies of the track; moving by -50% lands the
+   second exactly where the first began, so the loop has no seam. */
+.hf-marquee {
+  overflow: clip;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+
+.hf-marquee-track {
+  display: flex;
+  width: max-content;
+}
+
+/* The "200 OK" stamp on the CTA. */
+.hf-stamp {
+  rotate: -8deg;
+}
+
+/* Same box with or without motion; only the transition is motion-gated. */
+[data-magnetic] {
+  display: inline-flex;
+}
+
+/* The cursor spotlight (hero-pointer.tsx). Hidden until the island has a
+   fine pointer to follow. */
+.hf-spotlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 640px;
+  height: 640px;
+  margin: -320px 0 0 -320px;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--accent) 13%, transparent),
+    transparent
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-slow) ease;
+}
+
+/* Once visible it trails the cursor rather than sitting on it: each move
+   retargets this transition, which reads as weight. Inactive it has no
+   transform transition, so its first placement is instant and unseen. */
+.hf-spotlight[data-active] {
+  opacity: 1;
+  transition:
+    opacity var(--dur-slow) ease,
+    transform 450ms var(--ease-out);
+}
+
+@keyframes hf-draw-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes hf-draw-y {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes hf-travel {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(calc(100% - 10px));
+  }
+}
+
+@keyframes hf-rise {
+  from {
+    transform: translateY(105%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes hf-parallax {
+  to {
+    transform: translateY(var(--parallax, 120px));
+  }
+}
+
+/* Opacity, not colour: composited instead of repainting ~30 words a frame.
+   Half-opacity text over the page reads exactly like the 50% colour mix it
+   replaces — 3.3:1 on Paper, 4.7:1 on Ink — so the dim state stays legible. */
+@keyframes hf-ink {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes hf-count {
+  from {
+    --hf-count: 0;
+  }
+}
+
+@keyframes hf-marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes hf-stamp {
+  from {
+    opacity: 0;
+    scale: 1.6;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes hf-beat {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+/* Lifecycle steps: an oxblood marker and a tint *highlight* the active step —
+   nothing dims, so every step stays fully readable at every scroll position.
+   Drawn on the step's `::before` and faded by opacity alone, so a scroll scrub
+   composites instead of repainting background and shadow every frame. */
+@keyframes hf-step {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  20%,
+  80% {
+    opacity: 1;
+  }
+}
+
+@keyframes hf-frame-first {
+  0%,
+  75% {
+    opacity: 1;
+    filter: blur(0);
+    translate: 0 0;
+  }
+  100% {
+    opacity: 0;
+    filter: blur(2px);
+    translate: 0 -8px;
+  }
+}
+
+@keyframes hf-frame {
+  0% {
+    opacity: 0;
+    filter: blur(2px);
+    translate: 0 8px;
+  }
+  25%,
+  75% {
+    opacity: 1;
+    filter: blur(0);
+    translate: 0 0;
+  }
+  100% {
+    opacity: 0;
+    filter: blur(2px);
+    translate: 0 -8px;
+  }
+}
+
+@keyframes hf-frame-last {
+  0% {
+    opacity: 0;
+    filter: blur(2px);
+    translate: 0 8px;
+  }
+  25%,
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    translate: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* E1 — load-time intro. Starts within 80ms: the headline is the LCP. */
+  .hf-intro-rule {
+    animation: hf-draw-x var(--dur-editorial) var(--ease-out) both;
+  }
+
+  /* Five words at 50ms apart: the line sets in ~600ms, inside the stagger
+     budget (30–80ms) and the intro's ~900ms total. */
+  .hf-rise {
+    animation: hf-rise var(--dur-editorial) var(--ease-out) both;
+    animation-delay: calc(60ms + var(--i, 0) * 50ms);
+  }
+
+  /* E7 — magnetic CTAs settle back without a bounce when the pointer leaves;
+     while it is near they track it (the island sets the transform). */
+  [data-magnetic] {
+    transition: transform 500ms var(--ease-out);
+  }
+
+  /* E6 — the marquee is constant motion, so `linear`, and it yields to a
+     reader who stops on it. */
+  .hf-marquee-track {
+    animation: hf-marquee 48s linear infinite;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .hf-marquee:hover .hf-marquee-track {
+      animation-play-state: paused;
+    }
+  }
+
+  @supports (animation-timeline: view()) {
+    /* E2 — the flow line follows the reader down the page. It starts as the
+       track's top crosses the viewport's centre (`cover 50vh`) and finishes as
+       its bottom reaches the viewport's bottom (`cover calc(100% - 100vh)`) —
+       not its centre, which the footer below would stop it ever reaching, so
+       the line would end the page 95% drawn. */
+    .hf-flow-ink,
+    .hf-flow-head {
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: --hf-flow;
+      animation-range: cover 50vh cover calc(100% - 100vh);
+    }
+
+    .hf-flow-ink {
+      animation-name: hf-draw-y;
+    }
+
+    .hf-flow-head {
+      display: block;
+      position: absolute;
+      inset: 0;
+      animation-name: hf-travel;
+    }
+
+    .hf-flow-head::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -4.5px;
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow:
+        0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent),
+        0 0 18px var(--accent);
+    }
+
+    /* E8 — depth: the hero grid falls behind as the hero leaves. */
+    .hf-parallax {
+      animation: hf-parallax linear both;
+      animation-timeline: view();
+      animation-range: exit 0% exit 100%;
+    }
+
+    .hf-rule-reveal {
+      animation: hf-draw-x linear both;
+      animation-timeline: view();
+      animation-range: entry 40% cover 35%;
+    }
+
+    /* C2: a docs section's top rule draws from the left as its heading
+       scrolls in, on the same range as `.hf-rule-reveal`. The timeline is
+       named on the h2 because the line is its pseudo-element: each rule
+       follows its own heading. Scroll-bound, so `linear`. */
+    .doc-prose h2 {
+      view-timeline: --hf-doc-h2;
+    }
+
+    .doc-prose h2::before {
+      animation: hf-draw-x linear both;
+      animation-timeline: --hf-doc-h2;
+      animation-range: entry 40% cover 35%;
+    }
+
+    /* E5 — the manifesto inks in word by word. Each word owns a slice of the
+       paragraph's view timeline (inline `--ink-a` / `--ink-b`). */
+    .hf-ink {
+      animation: hf-ink linear both;
+      animation-timeline: --hf-manifesto;
+      animation-range: cover var(--ink-a) cover var(--ink-b);
+    }
+
+    /* E6 — counters roll up as the strip comes in. */
+    .hf-count {
+      animation: hf-count var(--ease-out) both;
+      animation-timeline: view();
+      animation-range: entry 30% cover 40%;
+    }
+
+    /* E9 — the stamp lands when the banner is mostly in view; the giant
+       wordmark rises through its mask as the page ends. */
+    .hf-stamp-in {
+      animation: hf-stamp var(--ease-out) both;
+      animation-timeline: --hf-cta;
+      animation-range: entry 80% cover 40%;
+    }
+
+    .hf-finale-word {
+      animation: hf-rise linear both;
+      animation-timeline: --hf-finale;
+      animation-range: entry 10% entry 100%;
+    }
+
+    /* E4 — the pinned lifecycle. Desktop only: on a phone a 300vh pinned
+       section is a long way to scroll for three short paragraphs. */
+    @media (min-width: 1024px) {
+      .hf-how-track {
+        height: 300vh;
+        view-timeline-name: --hf-how;
+        view-timeline-inset: 64px 0;
+      }
+
+      .hf-how-stage {
+        position: sticky;
+        top: 96px;
+        display: grid;
+        grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+        gap: 40px;
+        align-items: center;
+        height: calc(100vh - 140px);
+      }
+
+      .hf-how-steps {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        overflow: visible;
+        background: transparent;
+        border: 0;
+      }
+
+      .hf-how-step {
+        position: relative;
+        isolation: isolate;
+        border: 1px solid var(--hairline);
+        border-radius: 15px;
+      }
+
+      .hf-how-step::before {
+        content: "";
+        position: absolute;
+        inset: -1px;
+        z-index: -1;
+        border-radius: inherit;
+        background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+        box-shadow: inset 2px 0 0 var(--accent);
+        animation: hf-step linear both;
+        animation-timeline: --hf-how;
+        animation-range: contain calc(var(--step) * 33.333%) contain
+          calc((var(--step) + 1) * 33.333%);
+      }
+
+      .hf-how-diagram {
+        display: block;
+        position: relative;
+        height: min(460px, 100%);
+      }
+
+      .hf-how-frame {
+        position: absolute;
+        inset: 0;
+        animation: hf-frame linear both;
+        animation-timeline: --hf-how;
+        animation-range: contain calc(var(--step) * 33.333%) contain
+          calc((var(--step) + 1) * 33.333%);
+      }
+
+      .hf-how-frame:first-child {
+        animation-name: hf-frame-first;
+      }
+
+      .hf-how-frame:last-child {
+        animation-name: hf-frame-last;
+      }
+
+      .hf-how-beat {
+        animation: hf-beat var(--ease-out) both;
+        animation-timeline: --hf-how;
+        animation-range: contain var(--beat-a) contain var(--beat-b);
+      }
+
+      .hf-how-stamp {
+        animation: hf-stamp var(--ease-out) both;
+        animation-timeline: --hf-how;
+        animation-range: contain var(--beat-a) contain var(--beat-b);
+      }
+
+      .hf-how-progress {
+        display: block;
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: -14px;
+        width: 2px;
+        background: var(--accent);
+        transform-origin: top;
+        animation: hf-draw-y linear both;
+        animation-timeline: --hf-how;
+        animation-range: contain 0% contain 100%;
+      }
+    }
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Docs content (Phase 5). Authored MDX renders through a *small* component map
+   — links and code frames — and everything else is typography, styled here so
+   the map never grows a component whose only job is a class name.
+   --------------------------------------------------------------------------- */
+
+.doc-prose {
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.doc-prose h1,
+.doc-prose h2,
+.doc-prose h3,
+.doc-prose h4,
+.doc-prose strong {
+  color: var(--text);
+}
+
+.doc-prose h1 {
+  font-family: var(--font-display);
+  font-size: clamp(30px, 4vw, 40px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  margin-bottom: 14px;
+}
+
+.doc-prose h2 {
+  font-family: var(--font-display);
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-top: 44px;
+  margin-bottom: 10px;
+  padding-top: 20px;
+  position: relative;
+}
+
+/* The section rule above each h2. A pseudo-element rather than a
+   `border-top` so it can be drawn with a transform (C2, in the motion block).
+   This is its static, final state: without `animation-timeline` support or
+   under reduced motion the line is simply drawn. (The draw is pure CSS, so
+   it needs no JS either.) */
+.doc-prose h2::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--hairline);
+  transform-origin: left;
+}
+
+.doc-prose h3 {
+  font-size: 17px;
+  font-weight: 650;
+  margin-top: 30px;
+  margin-bottom: 8px;
+}
+
+.doc-prose p {
+  margin-block: 10px;
+}
+
+.doc-prose ul,
+.doc-prose ol {
+  margin-block: 10px;
+  padding-left: 22px;
+}
+
+.doc-prose ul {
+  list-style: disc;
+}
+
+.doc-prose ol {
+  list-style: decimal;
+}
+
+.doc-prose li {
+  margin-block: 4px;
+}
+
+.doc-prose li::marker {
+  color: var(--faint);
+}
+
+.doc-prose hr {
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  margin-block: 28px;
+}
+
+.doc-prose blockquote {
+  border-left: 2px solid var(--hairline);
+  padding-left: 14px;
+  margin-block: 12px;
+  color: var(--faint);
+}
+
+/* Anchor headings need to clear the sticky marketing header when targeted. */
+.doc-prose [id] {
+  scroll-margin-top: 96px;
+}
+
+/* The `#` permalink appended by rehype-autolink-headings: invisible until the
+   heading is hovered or the link itself is focused — but always focusable. */
+.doc-anchor {
+  margin-left: 0.4em;
+  font-size: 0.85em;
+  color: var(--faint);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.doc-prose h2:hover .doc-anchor,
+.doc-prose h3:hover .doc-anchor,
+.doc-anchor:focus-visible {
+  opacity: 1;
+}
+
+/* Inline code — fenced blocks are framed by the CodeBlock component instead. */
+.doc-prose :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--raised);
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  padding: 0.1em 0.35em;
+  color: var(--text);
+}
+
+/* Markdown tables (wrapped in .doc-table-scroll by the MDX map). */
+.doc-table-scroll {
+  overflow-x: auto;
+  margin-block: 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 11px;
+}
+
+.doc-table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.doc-table-scroll th {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--faint);
+  background: color-mix(in srgb, var(--hairline) 26%, transparent);
+  padding: 9px 14px;
+}
+
+.doc-table-scroll td {
+  padding: 9px 14px;
+  border-top: 1px solid var(--hairline);
+  vertical-align: top;
+}
+
+/* ---------------------------------------------------------------------------
+   Build-time Shiki output, both the MDX path (token spans as elements) and the
+   standalone path (`highlight()` HTML). A theme *record* makes Shiki emit each
+   token's colour as `--shiki-dark`/`--shiki-light` custom properties; picking
+   one per `[data-theme]` is the entire runtime cost of dual-theme code.
+   --------------------------------------------------------------------------- */
+
+.doc-code pre {
+  margin: 0;
+  padding: 14px 18px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.7;
+  background: transparent;
+}
+
+.doc-code-scroll {
+  overflow-x: auto;
+}
+
+/* Line spans become rows; an empty last line would otherwise collapse. */
+.doc-code pre code {
+  display: grid;
+}
+
+.doc-code pre code [data-line] {
+  min-height: 1.7em;
+}
+
+.doc-code pre code span {
+  color: var(--shiki-dark);
+}
+
+[data-theme="light"] .doc-code pre code span {
+  color: var(--shiki-light);
+}

@@ -1,0 +1,83 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hookforge"
+dynamic = ["version"]
+description = "Official Python SDK for Hookforge — the self-hosted webhook delivery platform."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Egzon Ameti" }]
+keywords = ["webhook", "webhooks", "hookforge", "hmac", "sdk"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+# httpx is the SOLE runtime dependency — it gives both the sync and async client
+# from one library (Decision #5). Everything else is stdlib.
+dependencies = ["httpx>=0.24"]
+
+[project.optional-dependencies]
+# The realtime delivery stream is opt-in: `pip install hookforge[realtime]`.
+realtime = ["websockets>=12"]
+
+[project.urls]
+Homepage = "https://github.com/Egz-on/hookforge"
+Documentation = "https://github.com/Egz-on/hookforge/tree/main/docs"
+Source = "https://github.com/Egz-on/hookforge"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "respx>=0.21",
+    "mypy>=1.11",
+    "ruff>=0.6",
+    "build>=1.2",
+    "twine>=5.0",
+    # Installed in dev so the optional realtime module type-checks and can be tested.
+    "websockets>=12",
+]
+
+[tool.hatch.version]
+path = "hookforge/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["hookforge"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "e2e: end-to-end tests against a live API (opt-in; set HOOKFORGE_E2E_BASE_URL)",
+]
+
+[tool.mypy]
+# The package targets 3.9 (requires-python), but mypy's floor is 3.10; the code is
+# written 3.9-safe (from __future__ import annotations, no 3.10+ runtime features).
+python_version = "3.10"
+strict = true
+# Strict type-checking covers the shipping package; tests are exercised by pytest.
+files = ["hookforge"]
+
+[[tool.mypy.overrides]]
+# websockets is an optional extra imported lazily; tolerate its absence.
+module = ["websockets.*"]
+ignore_missing_imports = true
+
+[tool.ruff]
+target-version = "py39"
+line-length = 88

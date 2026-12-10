@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "hookforge.fullname" . }}-beat
+  labels:
+    {{- include "hookforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: beat
+spec:
+  # SINGLETON — never more than one. A second beat re-fires every periodic task
+  # (duplicate retries + duplicate alert emails). replicas is fixed at 1 and the
+  # strategy is Recreate so a rollout tears down the old pod BEFORE starting the new one,
+  # never overlapping two beats (faza6 §I / Decision #14).
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "hookforge.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: beat
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.beat.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "hookforge.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: beat
+    spec:
+      serviceAccountName: {{ include "hookforge.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: beat
+          image: {{ include "hookforge.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - uv
+            - run
+            - --no-sync
+            - celery
+            - -A
+            - infrastructure.workers.celery_app:celery_app
+            - beat
+            - --schedule=/tmp/celerybeat-schedule
+            - --loglevel=info
+          envFrom:
+            - configMapRef:
+                name: {{ include "hookforge.fullname" . }}
+            - secretRef:
+                name: {{ include "hookforge.secretName" . }}
+          resources:
+            {{- toYaml .Values.beat.resources | nindent 12 }}
+      {{- with .Values.beat.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.beat.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.beat.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -1,0 +1,60 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Docs (internal)
+#docs/
+# MkDocs build output
+site/
+
+# Environment
+.env
+.env.local
+.env.prod
+.env.prod.*
+!.env.prod.example
+/.deploy/
+/backups/
+
+# IDE
+.vscode/
+.idea/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+test-results/
+
+# Linting
+.mypy_cache/
+.ruff_cache/
+
+# OS
+.DS_Store
+
+# Database
+*.db
+*.sqlite
+
+# Celery beat (host-run `task beat` writes this next to the repo root)
+celerybeat-schedule
+
+# Logs
+*.log
+
+# Node
+node_modules/
+# Added by code-review-graph
+.code-review-graph/
+.neon
+
+# QA / security evidence never enters version control (AGENTS.md §3); use $HOOKFORGE_QA_DIR
+artifacts/

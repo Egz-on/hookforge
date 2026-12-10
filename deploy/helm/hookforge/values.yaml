@@ -1,0 +1,231 @@
+# Default values for the Hookforge chart.
+# Production model: bring your own managed Postgres + Redis (set `externalDatabase` /
+# `externalRedis`, or `secrets.databaseUrl`). The optional in-cluster `postgres` / `redis`
+# blocks are for local demos ONLY — never for production.
+
+# -- Container image shared by every workload (app, worker, beat, migrate).
+image:
+  # Required: publish your own image; no official registry image is available.
+  repository: ""
+  # tag defaults to .Chart.AppVersion when empty.
+  tag: ""
+  digest: "" # Optional immutable sha256:... digest; takes precedence over tag.
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# ---------------------------------------------------------------------------
+# Non-secret application config -> ConfigMap (injected via envFrom into every pod).
+# Names map 1:1 to the app's env vars (pydantic-settings prefixes).
+# ---------------------------------------------------------------------------
+config:
+  environment: production
+  logging:
+    level: INFO
+    json: true # LOGGING_JSON_LOGS — JSON to stdout for the cluster log pipeline
+  metrics:
+    enabled: false # Enable only after enforcing private metrics access.
+    workerPort: 9100 # the worker's own /metrics exposition port (internal)
+  # User-facing base URL for invitation links etc. (APP_PUBLIC_BASE_URL).
+  publicBaseUrl: "" # Required: the frontend origin, not the API ingress.
+  sentry:
+    environment: production
+    tracesSampleRate: 0.0
+  smtp:
+    host: ""
+    port: 587
+    fromAddr: ""
+    useTls: true
+
+# ---------------------------------------------------------------------------
+# External Postgres (the production default; used when postgres.enabled=false).
+# Pool sizing bounds the per-pod connection fan-out against Postgres max_connections
+# (faza6 §I): total ≈ (app.replicas + worker.replicas) × (poolSize + maxOverflow).
+# ---------------------------------------------------------------------------
+externalDatabase:
+  host: ""
+  port: 5432
+  database: hookforge_db
+  user: hookforge
+  # password -> Secret (or use secrets.existingSecret / secrets.databaseUrl).
+  password: ""
+  pool:
+    size: 5
+    maxOverflow: 10
+    timeout: 30
+    recycle: 1800
+
+# External Redis (production default; used when redis.enabled=false).
+externalRedis:
+  host: ""
+  port: 6379
+  db: 0
+  password: "" # -> Secret; required for external Redis unless existingSecret supplies it
+  allowUnauthenticated: false # Explicit opt-in only for an independently isolated Redis
+
+# ---------------------------------------------------------------------------
+# Secrets. The chart renders a Secret from the values below UNLESS
+# `existingSecret` is set (then that Secret must carry the same keys).
+# ---------------------------------------------------------------------------
+secrets:
+  create: true
+  existingSecret: ""
+  # REQUIRED: JWT signing key. Generate: python -c "import secrets;print(secrets.token_urlsafe(48))"
+  authSecretKey: ""
+  # Full async DB URL override (postgresql+asyncpg://…). Wins over externalDatabase parts;
+  # set this if the DB password contains URL-reserved characters.
+  databaseUrl: ""
+  sentryDsn: ""
+  smtp:
+    username: ""
+    password: ""
+
+# ---------------------------------------------------------------------------
+# Migrations. `alembic upgrade head` must run before pods serve the new schema.
+#   strategy: hook          -> pre-install/pre-upgrade Job (default; external DB).
+#   strategy: initContainer -> app pod initContainer (for the in-cluster dev DB /
+#                              single-replica; avoids the pre-install DB-not-ready gap).
+#   strategy: none          -> you run migrations yourself.
+# ---------------------------------------------------------------------------
+migrations:
+  strategy: hook
+  backoffLimit: 6
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+
+# ---------------------------------------------------------------------------
+# API pods — stateless, horizontally scalable, gated by /readyz.
+# ---------------------------------------------------------------------------
+app:
+  replicaCount: 2
+  # Honour X-Forwarded-* so request.client.host is the real client IP (audit + rate limit).
+  # SECURITY: enable ONLY with a trusted forwardedAllowIps — NEVER "*". With "*" any pod
+  # could forge X-Forwarded-For and spoof the audited IP / bypass the per-IP login limit.
+  # Default OFF; to enable, set forwardedAllowIps to the ingress controller's source CIDR
+  # AND restrict the app HTTP port to the ingress namespace with a NetworkPolicy
+  # (faza6 Decision #10). Empty forwardedAllowIps => uvicorn trusts only localhost.
+  proxyHeaders:
+    enabled: false
+    forwardedAllowIps: ""
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  service:
+    type: ClusterIP
+    port: 80
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------
+# Celery workers — scale out for delivery throughput.
+# ---------------------------------------------------------------------------
+worker:
+  replicaCount: 2
+  concurrency: 4
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 20
+    targetCPUUtilizationPercentage: 75
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------
+# Celery beat — MUST be a singleton. Two beats double-fire every periodic task
+# (duplicate retries + duplicate alert emails), so replicas is fixed at 1 and the
+# strategy is Recreate — never a rolling second pod (faza6 §I / Decision #14).
+# ---------------------------------------------------------------------------
+beat:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 250m, memory: 256Mi }
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------
+# Ingress (TLS) in front of the API service.
+# ---------------------------------------------------------------------------
+ingress:
+  enabled: false
+  className: nginx
+  annotations: {}
+  host: hooks.example.com
+  path: /
+  pathType: Prefix
+  # The API serves /metrics on the SAME port as the public API, so a bare "/" path would
+  # expose it through the Ingress. This adds an nginx server-snippet that 403s /metrics at
+  # the proxy (Prometheus still scrapes it over the internal ClusterIP Service). nginx-
+  # ingress only — on other controllers, block /metrics at your proxy yourself (faza6 §K).
+  denyMetricsPath: true
+  tls:
+    enabled: true
+    secretName: hookforge-tls
+
+# ---------------------------------------------------------------------------
+# Metrics exposure — /metrics is internal (faza6 §K). Optionally emit a
+# ServiceMonitor (Prometheus Operator) and a NetworkPolicy that only admits the
+# monitoring namespace to the metrics ports.
+# ---------------------------------------------------------------------------
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 15s
+    # Namespace the Prometheus Operator watches; empty = release namespace.
+    namespace: ""
+    labels: {}
+  networkPolicy:
+    enabled: false
+    # Selector for the namespace allowed to scrape the metrics ports.
+    monitoringNamespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: monitoring
+
+# ---------------------------------------------------------------------------
+# Optional in-cluster Postgres — DEV/DEMO ONLY (single replica, one PVC).
+# With this enabled, use migrations.strategy=initContainer (the pre-install hook
+# would run before this DB is ready).
+# ---------------------------------------------------------------------------
+postgres:
+  enabled: false
+  image: postgres:16-alpine
+  storage: 8Gi
+  storageClassName: ""
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+# Optional in-cluster Redis — DEV/DEMO ONLY.
+redis:
+  enabled: false
+  image: redis:7-alpine
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 250m, memory: 256Mi }

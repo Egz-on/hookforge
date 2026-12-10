@@ -1,0 +1,7 @@
+# Hookforge customization of retrospectives (appended to upstream defaults).
+[workflow]
+persistent_facts = [
+  "Judge an epic against its archived OpenSpec changes (openspec/changes/archive/) and their evidence: every spec scenario maps to a passing test recorded in the PR, and `task validate:all` passed.",
+  "Requirements live only in OpenSpec; tickets carry intent, scope, order and links. A retrospective never rewrites requirements; follow-up behaviour changes become new OpenSpec changes.",
+  "The human user (Product Owner) decides acceptance; record the verdict and its date as theirs.",
+]

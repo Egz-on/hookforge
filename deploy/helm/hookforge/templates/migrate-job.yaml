@@ -1,0 +1,71 @@
+{{- if eq .Values.migrations.strategy "hook" -}}
+{{/*
+Dedicated hook Secret carrying ONLY the Alembic DB URL. It is a pre-install/pre-upgrade
+hook (weight -5) so it exists before the migrate Job (weight 0); env.py short-circuits on
+ALEMBIC_DATABASE_URL, so the migration needs no AUTH_SECRET_KEY and this can stay minimal.
+Kept out of the main (tracked) Secret so that stays clean; deleted after the hook succeeds.
+*/}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "hookforge.fullname" . }}-migrate
+  labels:
+    {{- include "hookforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+type: Opaque
+stringData:
+  ALEMBIC_DATABASE_URL: {{ include "hookforge.databaseUrl" . | quote }}
+---
+{{/*
+Pre-install/pre-upgrade migration Job — the cluster analogue of the compose `migrate`
+one-shot that every service gates on (faza6 §F / Decision #15). It runs to completion
+BEFORE the app/worker/beat roll out, so pods never serve an unmigrated schema.
+*/}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "hookforge.fullname" . }}-migrate
+  labels:
+    {{- include "hookforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "hookforge.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      # No serviceAccountName: the migration needs no Kubernetes API access, and the
+      # chart's own ServiceAccount is a NORMAL resource that Helm only creates AFTER the
+      # pre-install hooks run — referencing it here would make the pod unschedulable
+      # (missing SA) and wedge the very first `helm install`. Use the namespace `default`
+      # SA and don't mount its token.
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          image: {{ include "hookforge.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+          env:
+            - name: ALEMBIC_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "hookforge.fullname" . }}-migrate
+                  key: ALEMBIC_DATABASE_URL
+          resources:
+            {{- toYaml .Values.migrations.resources | nindent 12 }}
+{{- end -}}

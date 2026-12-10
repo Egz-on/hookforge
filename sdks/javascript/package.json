@@ -1,0 +1,67 @@
+{
+  "name": "hookforge",
+  "version": "0.1.0",
+  "description": "Official JavaScript/TypeScript SDK for Hookforge — the self-hosted webhook delivery platform.",
+  "license": "MIT",
+  "author": "Egzon Ameti",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "webhook",
+    "webhooks",
+    "hookforge",
+    "hmac",
+    "sdk"
+  ],
+  "scripts": {
+    "codegen": "openapi-typescript ../../openapi.json -o src/types.ts",
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "format": "prettier --check .",
+    "format:write": "prettier --write ."
+  },
+  "peerDependencies": {
+    "ws": "^8"
+  },
+  "peerDependenciesMeta": {
+    "ws": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7",
+    "prettier": "^3",
+    "tsup": "^8",
+    "typescript": "^5",
+    "vitest": "^4.1.12"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Egz-on/hookforge.git"
+  },
+  "homepage": "https://github.com/Egz-on/hookforge"
+}

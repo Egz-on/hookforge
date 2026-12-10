@@ -1,0 +1,21 @@
+apiVersion: v2
+name: hookforge
+description: >-
+  Self-hosted webhook delivery engine — a FastAPI API, horizontally scalable Celery
+  workers, and a singleton Celery beat. Ships a pre-install migration Job, readiness/
+  liveness probes, HPA/PDB, and internal Prometheus metrics.
+type: application
+# Chart version — bump on chart changes. appVersion tracks the app image tag.
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/Egz-on/hookforge
+sources:
+  - https://github.com/Egz-on/hookforge
+keywords:
+  - webhooks
+  - webhook-delivery
+  - fastapi
+  - celery
+maintainers:
+  - name: Hookforge
+    url: https://github.com/Egz-on/hookforge

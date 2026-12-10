@@ -1,0 +1,62 @@
+name: Ubuntu deployment
+
+on:
+  pull_request:
+    paths:
+      - "Taskfile.deploy.yml"
+      - "compose.prod.yml"
+      - ".env.prod.example"
+      - ".dockerignore"
+      - "deploy/production/**"
+      - "tests/deployment/**"
+      - "docker/Dockerfile"
+      - "frontend/**"
+      - "src/**"
+      - "alembic/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/deployment-ubuntu.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  production:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.24.x"
+          cache: false
+      - name: Install Task
+        run: go install github.com/go-task/task/v3/cmd/task@v3.50.0
+      - name: Validate deployment safeguards and Task syntax
+        run: |
+          python3 -m unittest discover -s tests/deployment -v
+          task -t Taskfile.deploy.yml --list
+      - name: Validate Nginx configuration
+        run: docker run --rm --network none -v "$PWD/deploy/production/nginx.conf:/etc/nginx/conf.d/default.conf:ro" nginx:stable-alpine nginx -t
+      - name: Prepare disposable production environment
+        run: task -t Taskfile.deploy.yml setup
+      - name: Build Linux amd64 images
+        run: task -t Taskfile.deploy.yml build
+      - name: Migrate and wait for the real stack
+        run: task -t Taskfile.deploy.yml up
+      - name: Verify real authentication, API and WebSocket traffic
+        env:
+          HOOKFORGE_SMOKE_TEST: "1"
+        run: python3 deploy/production/smoke.py
+      - name: Verify backup and repeatable startup
+        run: |
+          task -t Taskfile.deploy.yml backup
+          task -t Taskfile.deploy.yml restart
+          task -t Taskfile.deploy.yml status
+      - name: Diagnostics
+        if: failure()
+        run: docker compose --env-file .env.prod -f compose.prod.yml logs --tail 80
+      - name: Stop containers (volumes are not deleted)
+        if: always()
+        run: task -t Taskfile.deploy.yml down

@@ -1,0 +1,34 @@
+# Prometheus scrape configuration for Hookforge (faza6 §E).
+#
+# Two scrape targets, both INTERNAL — /metrics is never on the public data-plane
+# (faza6 §K). Restrict reachability at deploy time (a private port, scrape auth, and/or
+# a Kubernetes NetworkPolicy that only admits Prometheus). No metric carries a
+# `workspace_id` label, so a scrape never leaks tenant cardinality.
+#
+#   - the API pods expose /metrics on their main port (8000), gated on METRICS_ENABLED
+#     and hidden from the OpenAPI schema.
+#   - the Celery workers have no HTTP server of their own, so each starts a tiny
+#     exposition server on METRICS_WORKER_PORT (9100) in its MAIN process; under prefork
+#     the child tasks write to the multiprocess mmap dir the MAIN process aggregates.
+#
+# In Kubernetes, prefer annotation-/ServiceMonitor-based discovery over the static
+# targets below (which match the docker-compose service names).
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: hookforge-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["app:8000"]
+        labels:
+          component: api
+
+  - job_name: hookforge-worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["worker:9100"]
+        labels:
+          component: worker

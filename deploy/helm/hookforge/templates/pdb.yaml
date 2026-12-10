@@ -1,0 +1,36 @@
+{{- if .Values.app.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "hookforge.fullname" . }}-app
+  labels:
+    {{- include "hookforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: app
+spec:
+  minAvailable: {{ .Values.app.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "hookforge.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: app
+{{- end }}
+{{- if .Values.worker.podDisruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "hookforge.fullname" . }}-worker
+  labels:
+    {{- include "hookforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  minAvailable: {{ .Values.worker.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "hookforge.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+{{- end }}
+{{/*
+No PDB for beat: it is a singleton (replicas=1). A minAvailable=1 budget on a single
+pod would block every voluntary node drain, and a maxUnavailable budget adds nothing —
+the Recreate strategy already prevents two concurrent beats.
+*/}}

@@ -1,0 +1,176 @@
+---
+title: Self-hosting
+description: Run Hookforge yourself with Docker Compose, on a VPS, or on Kubernetes via the Helm chart, plus configuration and monitoring guidance.
+order: 8
+---
+
+Hookforge is self-hosted by design — nothing leaves your servers. The repository ships a
+Docker Compose stack that runs the whole system.
+
+## Docker Compose (recommended)
+
+```bash
+git clone https://github.com/Egz-on/hookforge.git
+cd hookforge
+cp .env.example .env
+# Set a real secret:
+#   python -c "import secrets; print(secrets.token_urlsafe(48))"  -> AUTH_SECRET_KEY
+docker compose --env-file .env -f docker/docker-compose.yml up -d
+```
+
+<Callout kind="danger" title="Keep --env-file .env">
+
+With `-f docker/docker-compose.yml`, Compose looks for its env file next to the
+compose file (`docker/.env`), **not** the repo-root `.env` you just edited. Without
+`--env-file .env` it silently uses the built-in default `AUTH_SECRET_KEY` — public in
+this repo — and anyone can forge access tokens for your instance.
+
+</Callout>
+
+The stack (`docker/docker-compose.yml`):
+
+| Service   | Image / role         | Notes                                                                |
+| --------- | -------------------- | -------------------------------------------------------------------- |
+| `db`      | `postgres:16-alpine` | host port `5435` → `5432`; `postgres_data` volume                    |
+| `redis`   | `redis:7-alpine`     | host port `6380` → `6379`; `redis_data` volume                       |
+| `migrate` | one-shot             | runs `alembic upgrade head`, then exits; app/worker/beat wait for it |
+| `app`     | FastAPI (uvicorn)    | **host port `8000`** — the API                                       |
+| `worker`  | Celery worker        | performs the outbound webhook POSTs + retries                        |
+| `beat`    | Celery beat          | schedules retry scans, alert evaluation, and the daily rollup        |
+
+Check it's up:
+
+```bash
+curl http://localhost:8000/health        # {"status":"ok"}
+docker compose --env-file .env -f docker/docker-compose.yml logs -f app worker
+```
+
+Apply new migrations after pulling changes:
+
+```bash
+docker compose --env-file .env -f docker/docker-compose.yml run --rm migrate
+```
+
+## Configuration
+
+All configuration is environment variables (see `.env.example`), grouped by prefix:
+`DB_*`, `REDIS_*`, `AUTH_*` (JWT secret/TTLs, bcrypt cost), `RATELIMIT_*`, `CELERY_*`,
+`HTTP_*` (outbound timeouts), `SMTP_*` (alert and invitation email), `EMAIL_*`
+(which mail transport sends it: `smtp`, or `brevo_api` for Brevo's HTTPS API when
+outbound SMTP is blocked). **Always** set a strong `AUTH_SECRET_KEY` in production.
+
+## Running on a VPS
+
+1. Provision a host with Docker + Docker Compose.
+2. Clone the repo, set `.env` (a strong `AUTH_SECRET_KEY`, real DB credentials, and SMTP
+   if you want alert email).
+3. Put a TLS-terminating reverse proxy (Caddy, nginx, Traefik) in front of the `app`
+   service on `:8000`, so consumers reach `https://hooks.yourcompany.com`.
+4. Point your SDK clients at that host: `base_url="https://hooks.yourcompany.com"`.
+5. Back up the `postgres_data` volume (deliveries, endpoints, analytics live in
+   Postgres).
+
+<Callout kind="info" title="Scaling">
+
+Run more `worker` replicas to raise delivery throughput; keep a single `beat`.
+Postgres and Redis are the stateful services to size and back up.
+
+</Callout>
+
+## Kubernetes (Helm)
+
+A Helm chart ships in `deploy/helm/hookforge`. It deploys the same topology as Compose —
+stateless API pods, horizontally scalable Celery workers, and a **singleton** beat — plus
+a pre-install migration Job, readiness/liveness probes, HPA/PodDisruptionBudgets, and
+internal Prometheus metrics.
+
+**Production model:** bring your own managed Postgres and Redis (RDS/Cloud SQL,
+ElastiCache/MemoryStore). The chart's optional in-cluster `postgres`/`redis` are for local
+demos only.
+
+```bash
+helm install hookforge deploy/helm/hookforge \
+  --namespace hookforge --create-namespace \
+  --set externalDatabase.host=YOUR_PG_HOST \
+  --set externalDatabase.password=YOUR_PG_PASSWORD \
+  --set externalRedis.host=YOUR_REDIS_HOST \
+  --set secrets.authSecretKey="$(python -c 'import secrets;print(secrets.token_urlsafe(48))')" \
+  --set ingress.enabled=true --set ingress.host=hooks.yourcompany.com
+```
+
+Key values (full list in `deploy/helm/hookforge/values.yaml`):
+
+| Value                                                    | Purpose                                                      |
+| -------------------------------------------------------- | ------------------------------------------------------------ |
+| `externalDatabase.*` / `secrets.databaseUrl`             | Managed Postgres connection + pool sizing                    |
+| `externalRedis.*`                                        | Managed Redis connection                                     |
+| `secrets.authSecretKey`                                  | **Required** JWT signing key                                 |
+| `migrations.strategy`                                    | `hook` (default pre-install Job) · `initContainer` · `none`  |
+| `app.autoscaling` / `worker.autoscaling`                 | HPA (CPU) for API + workers                                  |
+| `app.podDisruptionBudget` / `worker.podDisruptionBudget` | Keep min replicas during drains                              |
+| `ingress.*`                                              | TLS ingress in front of the API                              |
+| `metrics.serviceMonitor.enabled`                         | Prometheus Operator ServiceMonitor                           |
+| `metrics.networkPolicy.enabled`                          | Restrict the worker metrics port to the monitoring namespace |
+| `postgres.enabled` / `redis.enabled`                     | In-cluster **dev** Postgres/Redis                            |
+
+<Callout kind="warning" title="Beat is a singleton">
+
+`beat` runs `replicas: 1` with the `Recreate` strategy. A second beat re-fires every
+periodic task — duplicate retries and duplicate alert emails. Never scale it.
+
+</Callout>
+
+<Callout kind="danger" title="Migrations gate the rollout">
+
+By default `migrations.strategy=hook` runs `alembic upgrade head` as a pre-install/
+pre-upgrade Job, so pods never serve an unmigrated schema. With the in-cluster dev
+database (`postgres.enabled=true`), use `--set migrations.strategy=initContainer` — the
+pre-install hook would otherwise run before the dev DB is ready.
+
+</Callout>
+
+<Callout kind="info" title="Connection pooling">
+
+Each API pod and worker owns its own DB pool (`DB_POOL_SIZE` + `DB_MAX_OVERFLOW`), so
+the total fan-out is `(app + worker replicas) × pool`. Size the pool for your replica
+count and front Postgres with PgBouncer at scale so you never exhaust `max_connections`.
+
+</Callout>
+
+Local demo (kind/minikube) with in-cluster Postgres + Redis:
+
+```bash
+helm install hookforge deploy/helm/hookforge \
+  --namespace hookforge --create-namespace \
+  --set postgres.enabled=true --set redis.enabled=true \
+  --set migrations.strategy=initContainer --set app.replicaCount=1 \
+  --set externalDatabase.password=devpass \
+  --set secrets.authSecretKey=dev-only-secret
+```
+
+<Callout kind="warning" title="initContainer migrations are single-replica">
+
+The `initContainer` strategy runs `alembic upgrade head` in _each_ app pod, so keep
+`app.replicaCount=1` for it — two pods would race the migration. Production uses the
+default `hook` strategy (one migration Job), which has no such limit.
+
+</Callout>
+
+## Monitoring
+
+Hookforge emits structured JSON logs (a request-id correlates the API and worker),
+Prometheus metrics, and Sentry error events. `deploy/monitoring/` holds a Prometheus
+scrape config and a ready-to-import Grafana dashboard.
+
+- **Metrics** — the API exposes `/metrics` on its API port; the worker exposes its own
+  dedicated internal metrics port (Celery has no HTTP server). The worker port is
+  internal, and the API's `/metrics` — which shares the public API port — is blocked at
+  the Ingress (`ingress.denyMetricsPath`, nginx) so it isn't publicly reachable; Prometheus
+  scrapes both over the internal ClusterIP Services. No metric carries a `workspace_id`
+  label. Enable `metrics.serviceMonitor.enabled` for the Prometheus Operator.
+- **Logs** — `LOGGING_JSON_LOGS=true` (the chart default) emits JSON to stdout for the
+  cluster log pipeline.
+- **Sentry** — set `secrets.sentryDsn` to capture unhandled errors in the API and worker;
+  payloads, secrets, and tokens are scrubbed from events.
+
+Health probes: `/health` is liveness (static) and `/readyz` is readiness (checks Postgres + Redis), so Kubernetes stops routing to a pod whose dependencies are down.

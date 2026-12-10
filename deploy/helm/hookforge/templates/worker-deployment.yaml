@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "hookforge.fullname" . }}-worker
+  labels:
+    {{- include "hookforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  {{- if not .Values.worker.autoscaling.enabled }}
+  replicas: {{ .Values.worker.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "hookforge.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.worker.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "hookforge.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      serviceAccountName: {{ include "hookforge.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "hookforge.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # The worker has no HTTP server of its own, so it starts a Prometheus exposition
+          # server on the metrics port (faza6 §K). Under the prefork pool the tasks run in
+          # CHILD processes, so it runs in multiprocess mode: an emptyDir mmap dir the
+          # children write and the main process aggregates. Clear it on start so a dead
+          # pid's samples don't linger. `exec` so Celery receives the pod's signals.
+          command:
+            - sh
+            - -c
+            - >
+              mkdir -p "$PROMETHEUS_MULTIPROC_DIR" &&
+              rm -f "$PROMETHEUS_MULTIPROC_DIR"/* &&
+              exec uv run --no-sync celery
+              -A infrastructure.workers.celery_app:celery_app worker
+              --loglevel=info --concurrency={{ .Values.worker.concurrency }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "hookforge.fullname" . }}
+            - secretRef:
+                name: {{ include "hookforge.secretName" . }}
+          env:
+            # Worker-ONLY (the API must not run in multiprocess mode — its in-process
+            # /metrics would be bypassed).
+            - name: PROMETHEUS_MULTIPROC_DIR
+              value: /tmp/prometheus_multiproc
+          {{- if .Values.config.metrics.enabled }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.config.metrics.workerPort }}
+          # The metrics server lives in the worker's MAIN process — if the port answers,
+          # the worker is alive and its children are being aggregated.
+          livenessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+          readinessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          {{- end }}
+          volumeMounts:
+            - name: prometheus-multiproc
+              mountPath: /tmp/prometheus_multiproc
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+      volumes:
+        - name: prometheus-multiproc
+          emptyDir: {}
+      {{- with .Values.worker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

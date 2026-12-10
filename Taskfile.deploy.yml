@@ -1,0 +1,43 @@
+# Deliberately separate from the development Taskfile and its .env loading.
+version: "3"
+silent: true
+tasks:
+  default:
+    desc: List production deployment commands
+    cmds: ["task -t Taskfile.deploy.yml --list"]
+  setup:
+    desc: Prepare private files and validate production prerequisites
+    cmds: ["python3 deploy/production/deploy.py setup"]
+  build:
+    desc: Build backend and standalone frontend sequentially
+    cmds: ["python3 deploy/production/deploy.py build"]
+  up:
+    desc: Back up, migrate, and start healthy production services
+    cmds: ["python3 deploy/production/deploy.py up"]
+  down:
+    desc: Stop production containers (persistent volumes are retained)
+    cmds: ["python3 deploy/production/deploy.py down"]
+  restart:
+    desc: Recreate application services with current runtime settings
+    cmds: ["python3 deploy/production/deploy.py restart"]
+  logs:
+    desc: Follow the last 100 log lines per service (Ctrl-C to exit)
+    cmds: ["python3 deploy/production/deploy.py logs"]
+  status:
+    desc: Show container health and last successful deployment
+    cmds: ["python3 deploy/production/deploy.py status"]
+  migrate:
+    desc: Stop writers, back up, and migrate; applications remain stopped
+    cmds: ["python3 deploy/production/deploy.py migrate"]
+  update:
+    desc: Verify main, fetch, back up, fast-forward, build, migrate, and verify
+    cmds: ["python3 deploy/production/deploy.py update"]
+  backup:
+    desc: Create and validate a private PostgreSQL custom-format backup
+    cmds: ["python3 deploy/production/deploy.py backup"]
+  restore:
+    desc: Restore BACKUP after interactive confirmation (services stay stopped)
+    # Use environment, not shell interpolation, for a user-supplied file path.
+    env:
+      HOOKFORGE_BACKUP: '{{.BACKUP | default ""}}'
+    cmds: ["python3 deploy/production/deploy.py restore"]

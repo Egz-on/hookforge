@@ -1,0 +1,8 @@
+# Hookforge customization of the Product Owner agent (appended to upstream defaults).
+[agent]
+persistent_facts = [
+  "Hookforge division of labour (AGENTS.md is authoritative): BMAD plans; OpenSpec specifies; the hookforge-* skills execute and review.",
+  "Functional requirements, API contracts and acceptance scenarios live ONLY in OpenSpec (openspec/specs/ and openspec/changes/<id>/). Never write requirement text in a ticket; link the OpenSpec change id and name the scenario(s) that prove the ticket is done.",
+  "A story or epic is ready for implementation only when its OpenSpec change exists, passes `task spec:validate`, and carries the Product Owner approval line (see AGENTS.md, Approval gates). The next step after planning is /openspec-propose ($openspec-propose in Codex), never bmad-build: bmad-build is intentionally not installed.",
+  "The human user is the Product Owner and final decision-maker. Propose scope, split and order with reasons; record their decision with its date. Never mark anything approved on their behalf.",
+]

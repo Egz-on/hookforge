@@ -1,0 +1,78 @@
+site_name: Hookforge
+site_description: Self-hosted webhook delivery — API reference, SDKs, and integration guides.
+site_url: https://hookforge.example.com/docs
+repo_url: https://github.com/Egz-on/hookforge
+repo_name: Egz-on/hookforge
+copyright: MIT-licensed. Self-host it, own your data.
+
+theme:
+  name: material
+  icon:
+    logo: material/webhook
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.tracking
+    - content.code.copy
+    - content.tabs.link
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+# The docs/ directory also holds the internal phase-planning docs; keep them out
+# of the public site (MkDocs 1.5+ `exclude_docs`, gitignore-style).
+exclude_docs: |
+  faza*.md
+  erd.md
+  system_design.md
+  overview.md
+  tech_stack.md
+  redesign-prompt.md
+  motion-plan.md
+  planning/
+  engineering/
+  decisions/
+
+nav:
+  - Home: index.md
+  - Quick Start: quickstart.md
+  - API Reference: api-reference.md
+  - SDK Reference:
+      - Python: sdk-python.md
+      - JavaScript / TypeScript: sdk-javascript.md
+  - Integrations: integrations.md
+  - Webhook Security: webhook-security.md
+  - Security Audit: security-audit.md
+  - Self-hosting: self-hosting.md
+  - Ubuntu Production Deployment: deployment-ubuntu.md

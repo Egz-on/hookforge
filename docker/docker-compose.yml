@@ -1,0 +1,253 @@
+# Shared app-container environment (app / worker / beat run the same image
+# against the same DB/Redis; PYTHONPATH makes the codebase's bare imports
+# resolve where there is no uvicorn --app-dir).
+x-hookforge-env: &hookforge-env
+  DB_HOST: db
+  DB_PORT: 5432
+  DB_NAME: ${DB_NAME:-hookforge_db}
+  DB_USER: ${DB_USER:-hookforge}
+  DB_PASSWORD: ${DB_PASSWORD:-hookforge123}
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+  AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:-dev-only-secret-change-me-in-prod!!}
+  # Alert/invitation email goes to the bundled Mailpit sink (UI on
+  # http://localhost:8025). No username is set, so SmtpSettings permits the
+  # TLS-less connection — its validator only refuses cleartext *credentials*.
+  SMTP_HOST: mailpit
+  SMTP_PORT: 1025
+  SMTP_USE_TLS: "false"
+  ENVIRONMENT: development
+  DEBUG: "false"
+  PYTHONUNBUFFERED: 1
+  PYTHONPATH: /app/src
+  UV_NO_SYNC: "1"
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: hookforge_db
+    environment:
+      # The postgres image wants POSTGRES_* keys; the values come from the same
+      # DB_* vars in .env that the app containers (and the host tools) read.
+      POSTGRES_USER: ${DB_USER:-hookforge}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-hookforge123}
+      POSTGRES_DB: ${DB_NAME:-hookforge_db}
+    ports:
+      - "127.0.0.1:5435:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${DB_USER:-hookforge} -d ${DB_NAME:-hookforge_db}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: hookforge_redis
+    ports:
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Local SMTP sink so alert (and invitation) emails work out of the box: the
+  # shared env anchor points SMTP at mailpit:1025, and everything sent shows up
+  # in the web UI on http://localhost:8025 instead of leaving the machine.
+  mailpit:
+    image: axllent/mailpit:v1.30
+    container_name: hookforge_mailpit
+    ports:
+      # Web UI only — SMTP (1025) stays internal to the compose network.
+      - "127.0.0.1:8025:8025"
+    expose:
+      - "1025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # One-shot: apply migrations to head, then exit. app/worker/beat wait for it to
+  # complete so they never start against an unmigrated schema. alembic/ and the ini
+  # are mounted (the image only copies src/).
+  migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: hookforge_migrate
+    command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+    environment: *hookforge-env
+    volumes:
+      - ../src:/app/src
+      - ../alembic:/app/alembic
+      - ../alembic.ini:/app/alembic.ini
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build:
+      # Paths resolve from the repo root, not this file's dir (docker/).
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: hookforge_app
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment: *hookforge-env
+    volumes:
+      - ../src:/app/src
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    build:
+      # Paths resolve from the repo root, not this file's dir (docker/).
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: hookforge_worker
+    # The worker has no HTTP server, so it starts a Prometheus exposition server on
+    # METRICS_WORKER_PORT in its MAIN process. Under prefork the delivery tasks run in
+    # CHILD processes, so it must run in multiprocess mode: PROMETHEUS_MULTIPROC_DIR
+    # points at an mmap dir the children write and the main process aggregates. Clear
+    # the dir on start so a previous run's dead-pid samples don't linger. `exec` so
+    # Celery gets PID 1's signals. `$$` escapes compose's own variable interpolation.
+    command:
+      - sh
+      - -c
+      - >
+        mkdir -p "$$PROMETHEUS_MULTIPROC_DIR" &&
+        rm -f "$$PROMETHEUS_MULTIPROC_DIR"/* &&
+        exec uv run --no-sync celery
+        -A infrastructure.workers.celery_app:celery_app worker --loglevel=info
+    environment:
+      # Merge the shared anchor and add the worker-only multiproc dir. This env is NOT
+      # set for the API — its /metrics serves the in-process registry directly, which
+      # multiprocess mode would bypass.
+      <<: *hookforge-env
+      PROMETHEUS_MULTIPROC_DIR: /tmp/prometheus_multiproc
+    expose:
+      # Internal only — Prometheus scrapes worker:9100 over the compose network; never
+      # published to the host (faza6 §K: /metrics off the public data-plane).
+      - "9100"
+    volumes:
+      - ../src:/app/src
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      # Ordering only: SMTP connections are opened per send, so a late Mailpit
+      # costs one failed alert email, not a crashed worker.
+      mailpit:
+        condition: service_started
+    restart: unless-stopped
+
+  beat:
+    build:
+      # Paths resolve from the repo root, not this file's dir (docker/).
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: hookforge_beat
+    command:
+      [
+        "uv",
+        "run",
+        "--no-sync",
+        "celery",
+        "-A",
+        "infrastructure.workers.celery_app:celery_app",
+        "beat",
+        "--schedule=/tmp/celerybeat-schedule",
+        "--loglevel=info",
+      ]
+    environment: *hookforge-env
+    volumes:
+      - ../src:/app/src
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    restart: unless-stopped
+
+  # The Next dev server — deliberately NOT built from frontend/Dockerfile. That
+  # image is the *production* standalone build (no bind mount, NEXT_PUBLIC_* baked
+  # in at build time, `node server.js`), so every source edit would mean a rebuild.
+  # A plain node image over a bind mount gives the same inner loop as `task fe:dev`
+  # while staying part of the one-command stack.
+  frontend:
+    image: node:22-alpine
+    container_name: hookforge_frontend
+    working_dir: /app
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      # Server-side only: the BFF route handlers in app/api/session/* reach the API
+      # over the compose network, so this is the service name, not localhost. No CORS
+      # is involved — these are same-origin calls from the browser's point of view.
+      HOOKFORGE_API_URL: http://app:8000
+      # Keep browser requests same-origin. In dev, Next proxies /api/v1/* and
+      # /ws/deliveries to HOOKFORGE_API_URL over the Compose network, so no CORS
+      # configuration or browser-visible internal hostname is needed.
+      NEXT_PUBLIC_API_BASE_URL: ""
+      NEXT_TELEMETRY_DISABLED: "1"
+      # No polling env var here on purpose: Next 16 runs Turbopack by default, whose
+      # watcher gets native events through the Docker Desktop bind mount (measured:
+      # edit to recompiled page in ~3s). `WATCHPACK_POLLING` is webpack-only and would
+      # be inert; if a future Next config moves back to webpack, that is when it earns
+      # its place.
+    volumes:
+      - ../frontend:/app
+      # node_modules and .next as named volumes, not bind-mounted: the host's copies
+      # are built for darwin (@next/swc-darwin-arm64, lightningcss) and would crash
+      # this linux container — and a shared .next would have `task fe:build` and this
+      # server clobbering each other's output.
+      - frontend_node_modules:/app/node_modules
+      - frontend_next_cache:/app/.next
+    # Install only when the lockfile is newer than the last install, so restarts are
+    # instant and a dependency bump is still picked up. The first `task up` spends a
+    # few minutes here populating the volume.
+    command:
+      - sh
+      - -c
+      - >
+        if [ ! -f node_modules/.package-lock.json ] ||
+        [ package-lock.json -nt node_modules/.package-lock.json ]; then
+        echo "installing frontend dependencies (first run takes a few minutes)..." &&
+        npm ci;
+        fi &&
+        exec npm run dev -- --hostname 0.0.0.0
+    depends_on:
+      # Ordering only, not a gate: the BFF calls the API per request, so Next is
+      # useful before the backend finishes booting.
+      app:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  frontend_node_modules:
+  frontend_next_cache:

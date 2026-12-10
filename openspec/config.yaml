@@ -1,0 +1,39 @@
+schema: spec-driven
+
+# Hookforge project context for OpenSpec artifacts (AGENTS.md is the full engineering standard).
+context: |
+  Hookforge is a self-hosted webhook-delivery engine: FastAPI API, Celery workers and Beat,
+  PostgreSQL 16 (SQLAlchemy 2 + Alembic), Redis 7, Next.js dashboard, Python and JS SDKs.
+  Hexagonal architecture (domain / application / infrastructure / presentation).
+  openspec/specs/ is the single source of truth for CURRENT, verified behaviour.
+  Proposed behaviour lives only in openspec/changes/<id>/ until implemented, merged and archived.
+  The OpenSpec CLI is project-local: run `task spec -- <args>` (or scripts/openspec.sh <args>)
+  wherever a skill says `openspec <args>`.
+  The human user is the Product Owner. Agents never write `Status: APPROVED`.
+
+rules:
+  proposal:
+    # Quoted: an unquoted ": " turns a rule into a YAML mapping, which OpenSpec drops silently
+    # (scripts/agents/check_openspec_config.mjs fails the build on that).
+    - 'End every proposal with an `## Approval` section containing exactly `- Status: PROPOSED`, `- Approved-by:` and `- Date:` lines; only the Product Owner changes Status to APPROVED (Gate S).'
+    - State what is out of scope, and link the BMAD story/epic in docs/planning/ when one exists.
+    - Name every open product decision the Product Owner must make, with options and a recommendation.
+  specs:
+    - Use SHALL/MUST; every requirement has at least one WHEN/THEN scenario that a test can verify.
+    - Name scenarios so they can be cited in tests and PR scenario-to-test maps.
+    - Never weaken tenancy (workspace_id scoping, 404 for foreign ids), SSRF protection, signatures or auth.
+  design:
+    - Include sections for Security, Data and migrations (or "none"), Rollout and rollback, and Test plan.
+    - Respect the hexagonal dependency rule; business rules belong in the domain layer.
+  tasks:
+    - Each task names the files it touches and the validation command that proves it (task validate:*).
+    - Order tasks test-first; a migration task references the hookforge-migration skill and Gate G-MIG.
+
+operations:
+  apply:
+    guidance:
+      - Implement only after `task spec:gate -- <change-id>` reports Gate S OPEN; use the hookforge-implement skill.
+      - Validate with the hookforge-validate skill (task validate:*), never against persistent databases.
+  archive:
+    guidance:
+      - Archive only after the Product Owner merged the change; then run `task spec:validate`.

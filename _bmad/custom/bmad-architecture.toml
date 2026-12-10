@@ -1,0 +1,7 @@
+# Hookforge customization of the architecture workflow (appended to upstream defaults).
+[workflow]
+persistent_facts = [
+  "Functional requirements live ONLY in OpenSpec (openspec/specs/, openspec/changes/<id>/). The architecture spine records structure and decisions and links the OpenSpec change ids it serves.",
+  "Long-lived decisions become ADRs in docs/decisions/. Respect the existing hexagonal layering; no new layers, services or frameworks without a measured problem.",
+  "The human user (Product Owner) approves architecture decisions; never mark one approved on their behalf.",
+]

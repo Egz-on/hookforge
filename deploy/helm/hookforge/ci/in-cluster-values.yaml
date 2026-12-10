@@ -1,0 +1,24 @@
+image:
+  repository: registry.example.test/hookforge
+# Validation scenario: local demo with in-cluster dev Postgres/Redis and the
+# initContainer migration strategy.
+postgres:
+  enabled: true
+redis:
+  enabled: true
+migrations:
+  strategy: initContainer
+# Single replicas: the initContainer path runs `alembic upgrade head` per app pod, so >1
+# would race the migration. Keep the demo to one of each.
+app:
+  replicaCount: 1
+worker:
+  replicaCount: 1
+secrets:
+  authSecretKey: test-only-auth-secret
+  smtp: {}
+externalDatabase:
+  password: dev-pw
+
+config:
+  publicBaseUrl: http://localhost:3000

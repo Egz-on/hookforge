@@ -1,0 +1,115 @@
+# Lint, type-check, and test the SDKs and examples on every PR touching them.
+name: SDK CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sdks/**"
+      - "examples/**"
+      - "openapi.json"
+      - ".github/workflows/sdk-ci.yml"
+      # Also checked by scripts/check_sdk_node_floor.py (the JS SDK's Node floor).
+      - "docs/sdk-javascript.md"
+      - "frontend/content/docs/sdk-javascript.mdx"
+      - "frontend/lib/marketing/sdk-content.ts"
+      - "scripts/check_sdk_node_floor.py"
+      - "scripts/validate/sdk.sh"
+      - ".github/workflows/contract.yml"
+      - ".github/workflows/release-js.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "sdks/**"
+      - "examples/**"
+      - "openapi.json"
+      - ".github/workflows/sdk-ci.yml"
+      # Also checked by scripts/check_sdk_node_floor.py (the JS SDK's Node floor).
+      - "docs/sdk-javascript.md"
+      - "frontend/content/docs/sdk-javascript.mdx"
+      - "frontend/lib/marketing/sdk-content.ts"
+      - "scripts/check_sdk_node_floor.py"
+      - "scripts/validate/sdk.sh"
+      - ".github/workflows/contract.yml"
+      - ".github/workflows/release-js.yml"
+
+jobs:
+  python-sdk:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      # Cover the declared floor (requires-python >=3.9) and a current interpreter, so a
+      # 3.10+-only construct can't ship in a wheel advertised as >=3.9.
+      matrix:
+        python-version: ["3.9", "3.13"]
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    defaults:
+      run:
+        working-directory: sdks/python
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+        with:
+          enable-cache: true
+      - run: uv sync
+      - name: Ruff lint
+        run: uv run ruff check .
+      - name: Ruff format
+        run: uv run ruff format --check .
+      - name: Mypy (strict)
+        run: uv run mypy
+      - name: Pytest
+        # The e2e suite is opt-in (skipped unless HOOKFORGE_E2E_BASE_URL is set).
+        run: uv run pytest
+
+  js-sdk:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      # Cover the declared floor (engines.node >=22, first entry) and the newer LTS lines,
+      # so a runtime the SDK claims is never untested (scripts/check_sdk_node_floor.py).
+      matrix:
+        node-version: ["22", "24", "26"]
+    defaults:
+      run:
+        working-directory: sdks/javascript
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: sdks/javascript/package-lock.json
+      - run: npm ci
+      - name: Prettier
+        run: npm run format
+      - name: Typecheck (strict)
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build (ESM + CJS + types)
+        run: npm run build
+
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Byte-compile the Python examples
+        run: python -m py_compile examples/fastapi/app.py examples/django/app.py
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: JS SDK Node floor is declared, documented and tested consistently
+        run: python scripts/check_sdk_node_floor.py
+      - name: Syntax-check the Express example
+        run: node --check examples/express/server.js
+      - name: Transpile-check the Next.js TypeScript example
+        run: >
+          npx --yes esbuild
+          examples/nextjs/app/api/send/route.ts
+          examples/nextjs/app/api/webhooks/hookforge/route.ts
+          --outdir=/tmp/example-check --log-level=error

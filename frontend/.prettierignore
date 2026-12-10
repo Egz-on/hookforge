@@ -1,0 +1,10 @@
+.next/
+node_modules/
+storybook-static/
+playwright-report/
+test-results/
+public/mockServiceWorker.js
+next-env.d.ts
+package-lock.json
+# Machine-written from ../openapi.json.
+lib/api/schema.d.ts

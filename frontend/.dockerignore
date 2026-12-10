@@ -1,0 +1,9 @@
+node_modules
+.next
+storybook-static
+playwright-report
+test-results
+tsconfig.tsbuildinfo
+Dockerfile
+.dockerignore
+.env*

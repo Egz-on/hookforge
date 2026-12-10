@@ -1,0 +1,9 @@
+{
+  "name": "hookforge-openspec-tool",
+  "private": true,
+  "description": "Pinned, project-local OpenSpec CLI (no global install). Install: npm ci --ignore-scripts --prefix tools/openspec",
+  "engines": { "node": ">=22.20.0" },
+  "dependencies": {
+    "@fission-ai/openspec": "2.0.0"
+  }
+}

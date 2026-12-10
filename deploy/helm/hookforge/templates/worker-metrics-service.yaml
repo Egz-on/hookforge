@@ -1,0 +1,24 @@
+{{- if .Values.config.metrics.enabled -}}
+{{/*
+Headless Service over the worker pods' metrics port so Prometheus (or the ServiceMonitor
+below) can scrape each worker's own exposition. Internal only — never exposed via Ingress
+(faza6 §K). Headless (clusterIP: None) so a scrape hits every pod, not one at random.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "hookforge.fullname" . }}-worker-metrics
+  labels:
+    {{- include "hookforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  clusterIP: None
+  selector:
+    {{- include "hookforge.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+  ports:
+    - name: metrics
+      port: {{ .Values.config.metrics.workerPort }}
+      targetPort: metrics
+      protocol: TCP
+{{- end -}}

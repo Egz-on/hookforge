@@ -1,0 +1,2 @@
+../../sdks/python  # hookforge — not yet on PyPI; installed from this repo checkout
+django

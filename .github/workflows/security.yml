@@ -1,0 +1,68 @@
+# .github/workflows/security.yml — OWASP dependency + image/IaC scanning (faza6 §G).
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly, so newly-disclosed CVEs are caught even without a push.
+    - cron: "0 6 * * 1"
+
+jobs:
+  pip-audit:
+    name: pip-audit (Python deps)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Audit dependencies for known vulnerabilities
+        # Audits the resolved environment. Triage a false positive / unfixable transitive
+        # with `--ignore-vuln <GHSA/CVE id>` and a comment, rather than dropping the gate.
+        run: uv run --with pip-audit pip-audit --strict
+
+  image-scan:
+    name: Trivy (image)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build image
+        run: docker build -f docker/Dockerfile -t hookforge:scan .
+
+      - name: Scan image for OS + library CVEs
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: hookforge:scan
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          # Report-only (exit-code 0): base-image CVEs are often outside the team's
+          # immediate control, so surface them without a red-on-arrival gate. Flip to "1"
+          # once the baseline is triaged (pip-audit above IS a hard gate — deps are ours).
+          exit-code: "0"
+
+  config-scan:
+    name: Trivy (IaC misconfig)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Scan Dockerfile / Helm / compose for misconfigurations
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          format: table
+          severity: CRITICAL,HIGH
+          # Report-only for now (see image scan above); tighten once triaged.
+          exit-code: "0"

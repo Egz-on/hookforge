@@ -1,0 +1,12 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+.vercel
+.env*.local
+
+# Playwright output: the HTML report and the traces/screenshots of failed runs.
+playwright-report/
+test-results/
+storybook-static/
+.env*

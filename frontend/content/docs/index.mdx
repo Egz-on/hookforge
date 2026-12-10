@@ -1,0 +1,95 @@
+---
+title: Hookforge
+description: Open-source, self-hosted webhook delivery — signed, retried, logged, and observable.
+order: 0
+navLabel: Home
+---
+
+**Open-source, self-hosted webhook delivery.** Register endpoints, send events, and
+Hookforge signs, delivers, retries, and logs every webhook — HMAC-SHA256 signatures,
+exponential-backoff retries, a dead-letter queue, live status, and delivery analytics.
+Self-host it, own your data.
+
+```text
+Your App                  Hookforge                  Your Endpoint
+────────                  ─────────                  ─────────────
+POST /events/send   →     Signs the payload     →    POST https://you.com/webhooks
+                          Queues the delivery         Verifies the HMAC signature
+                          Retries on failure          Processes the event
+                          Logs everything
+```
+
+## Three lines to send
+
+<CodeTabs>
+<CodeTab label="Python">
+
+```python
+from hookforge import Hookforge
+
+hf = Hookforge(api_key="hf_live_...", base_url="https://hooks.you.com")
+hf.events.send("order.created", {"order_id": 456, "amount": 99.99})
+```
+
+</CodeTab>
+<CodeTab label="JavaScript">
+
+```ts
+import { Hookforge } from "hookforge";
+
+const hf = new Hookforge({ apiKey: "hf_live_...", baseUrl: "https://hooks.you.com" });
+await hf.events.send("order.created", { orderId: 456, amount: 99.99 });
+```
+
+</CodeTab>
+</CodeTabs>
+
+## One call to verify
+
+<CodeTabs>
+<CodeTab label="Python">
+
+```python
+from hookforge import Webhook
+
+sig = request.headers.get("X-Hookforge-Signature", "")  # absent -> "" (not KeyError)
+event = Webhook.verify(raw_body, sig, SECRET)
+```
+
+</CodeTab>
+<CodeTab label="JavaScript">
+
+```ts
+import { webhooks } from "hookforge";
+
+const event = await webhooks.verify(rawBody, headers["x-hookforge-signature"], SECRET);
+```
+
+</CodeTab>
+</CodeTabs>
+
+## Where to go next
+
+<DocCards>
+  <DocCard title="Quick Start" href="/docs/quickstart">
+    From zero to a verified webhook in five minutes.
+  </DocCard>
+  <DocCard title="API Reference" href="/docs/api-reference">
+    Every endpoint with curl and both SDKs.
+  </DocCard>
+  <DocCard title="Python SDK" href="/docs/sdk-python">
+    The full client surface — sync, async, and the realtime stream.
+  </DocCard>
+  <DocCard title="JS/TS SDK" href="/docs/sdk-javascript">
+    One Promise-based client for Node, browsers, and edge runtimes.
+  </DocCard>
+  <DocCard title="Webhook Security" href="/docs/webhook-security">
+    The HMAC scheme and the raw-body pitfall.
+  </DocCard>
+  <DocCard title="Integrations" href="/docs/integrations">
+    FastAPI, Django, Express, Next.js.
+  </DocCard>
+  <DocCard title="Self-hosting" href="/docs/self-hosting">
+    Docker Compose, VPS, and Kubernetes.
+  </DocCard>
+</DocCards>

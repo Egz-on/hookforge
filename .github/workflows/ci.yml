@@ -1,0 +1,104 @@
+# .github/workflows/ci.yml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Ruff format
+        run: uv run ruff format --check .
+
+      - name: Mypy
+        run: uv run mypy src/
+
+  unit:
+    runs-on: ubuntu-latest
+    env:
+      # The app builds settings at import (AUTH_SECRET_KEY is required), even for the
+      # unit suite — the value is a throwaway used only to load settings under test.
+      AUTH_SECRET_KEY: ci-unit-tests-not-a-real-secret
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Unit tests (no DB/Redis)
+        run: uv run pytest -m "not integration"
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: hookforge
+          POSTGRES_PASSWORD: hookforge123
+          POSTGRES_DB: hookforge_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hookforge -d hookforge_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      AUTH_SECRET_KEY: ci-integration-tests-not-a-real-secret
+      # Match the service containers; the settings default to localhost:5432 / :6379,
+      # but set them explicitly so the config isn't coupled to the defaults.
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: hookforge
+      DB_PASSWORD: hookforge123
+      DB_NAME: hookforge_db
+      REDIS_HOST: localhost
+      REDIS_PORT: "6379"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Integration tests (real Postgres + Redis)
+        # The integration conftest creates its own `${DB_NAME}_test` database and runs
+        # `alembic upgrade head` on it once per session, so no separate migration step is
+        # needed; tests isolate via an outer-transaction rollback.
+        run: uv run pytest -m integration
