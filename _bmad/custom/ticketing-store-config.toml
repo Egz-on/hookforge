@@ -1,3 +1,0 @@
-# Tickets are markdown files under version control (BMAD "repo" store). No external tracker.
-[tickets]
-store = "repo"

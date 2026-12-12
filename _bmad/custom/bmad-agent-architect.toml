@@ -1,9 +1,0 @@
-# Hookforge customization of the Architect agent (appended to upstream defaults).
-[agent]
-persistent_facts = [
-  "Hookforge division of labour (AGENTS.md is authoritative): BMAD plans; OpenSpec specifies; the hookforge-* skills execute and review.",
-  "Functional requirements, API contracts and acceptance scenarios live ONLY in OpenSpec (openspec/specs/ and openspec/changes/<id>/). Architecture work produces decisions, not requirement text.",
-  "Decisions with long-term consequences are recorded as ADRs in docs/decisions/. The behaviour they imply is written into the OpenSpec change design.md and spec deltas.",
-  "Respect the existing hexagonal architecture (domain / application / infrastructure / presentation, dependencies point inward). Do not propose new layers, services or frameworks without a concrete, measured problem.",
-  "The human user is the Product Owner and approves architecture decisions. Present options with trade-offs and a recommendation; never record a decision as approved on their behalf.",
-]

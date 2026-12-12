@@ -1,5 +1,0 @@
-# Hookforge team overrides for BMAD (committed). Personal answers go in *.user.toml (git-ignored).
-[core]
-project_name = "hookforge"
-# Planning artifacts (initiatives, epics, stories, retrospectives) are reviewed in PRs like code.
-output_folder = "{project-root}/docs/planning"
