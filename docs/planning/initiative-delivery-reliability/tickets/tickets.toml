@@ -1,8 +1,0 @@
-# Epics of initiative-delivery-reliability (BMAD repo store). Table order is build order.
-
-[[epic]]
-id = 1
-slug = "epic-delivery-resilience"
-title = "Delivery resilience"
-description = "Retries are spread and a short receiver outage neither disables the endpoint nor loses its backlog."
-covers = ["R1", "R2"]

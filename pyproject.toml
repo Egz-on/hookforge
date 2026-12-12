@@ -64,6 +64,3 @@ markers = [
 entrypoint = "main:app"
 
 [tool.ruff]
-# Vendored third-party skills (BMAD, pinned; verified by scripts/agents/verify_vendored_skills.py)
-# and BMAD's generated runtime are not Hookforge code: keep them byte-identical to upstream.
-extend-exclude = [".agents/skills", "_bmad"]

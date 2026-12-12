@@ -557,7 +557,7 @@ tasks:
       - helm lint deploy/helm/hookforge -f deploy/helm/hookforge/ci/external-db-values.yaml --strict
       - helm lint deploy/helm/hookforge -f deploy/helm/hookforge/ci/in-cluster-values.yaml --strict
 
-  # ── Validation (disposable environments only — see AGENTS.md §8) ──────────────
+  # ── Validation (disposable environments only) ──────────────
   # These never use the dev stack or .env connection settings: each suite creates and removes
   # its own throwaway containers. Used by humans, by the hookforge-validate skill and by agents.
 
@@ -597,23 +597,5 @@ tasks:
       - 'bash scripts/openspec.sh {{.CLI_ARGS}}'
 
   spec:validate:
-    desc: OpenSpec strict validation + Gate S status of open changes
+    desc: OpenSpec strict validation
     cmds: [bash scripts/validate/specs.sh]
-
-  spec:gate:
-    desc: "Is Gate S open for a change? e.g. task spec:gate -- add-delivery-retry-jitter"
-    cmds:
-      - 'python3 scripts/agents/check_change_approved.py {{.CLI_ARGS}}'
-
-  agents:check:
-    desc: Agent guard tests, vendored BMAD integrity, Codex rule self-test
-    cmds:
-      - uv run pytest tests/tooling -q -p no:cacheprovider
-      - python3 scripts/agents/verify_vendored_skills.py
-      - |
-        CODEX="$(command -v codex || echo /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex)"
-        if [ -x "$CODEX" ]; then
-          "$CODEX" execpolicy check --rules .codex/rules/hookforge.rules -- git push origin main | grep -q forbidden && echo "codex rules: git push forbidden (OK)"
-        else
-          echo "codex CLI not found: rule self-test skipped"
-        fi

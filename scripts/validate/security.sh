@@ -13,8 +13,6 @@ audit() { node_run node:22-alpine "$1" -- "npm audit --package-lock-only --audit
 step pip-audit uv run --with pip-audit pip-audit --strict
 step npm-audit-sdk-js audit sdks/javascript
 step npm-audit-frontend audit frontend
-step vendored-skills-integrity python3 scripts/agents/verify_vendored_skills.py
-step agent-guard-tests uv run pytest tests/tooling -q -p no:cacheprovider
 if command -v trivy >/dev/null 2>&1; then
   step trivy-config trivy config --exit-code 1 --severity HIGH,CRITICAL .
 else

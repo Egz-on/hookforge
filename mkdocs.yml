@@ -62,7 +62,6 @@ exclude_docs: |
   motion-plan.md
   planning/
   engineering/
-  decisions/
 
 nav:
   - Home: index.md

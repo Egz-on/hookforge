@@ -56,5 +56,5 @@ node_modules/
 .code-review-graph/
 .neon
 
-# QA / security evidence never enters version control (AGENTS.md §3); use $HOOKFORGE_QA_DIR
+# QA / security evidence never enters version control
 artifacts/

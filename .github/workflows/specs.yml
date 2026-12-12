@@ -1,20 +1,13 @@
-# .github/workflows/specs.yml — OpenSpec is the source of truth for behaviour (AGENTS.md §2):
-# specs and open changes must validate strictly, and the vendored agent skills must stay
-# byte-identical to their pinned upstream commit. The agent-guard tests run in ci.yml's unit job.
-name: Specs and agent tooling
+# .github/workflows/specs.yml — OpenSpec is the source of truth for behaviour:
+# specs and open changes must validate strictly.
+name: Specs
 
 on:
   push:
     branches: [main]
     paths:
       - "openspec/**"
-      - ".agents/**"
-      - ".claude/**"
-      - ".codex/**"
-      - "_bmad/**"
-      - "AGENTS.md"
-      - "CLAUDE.md"
-      - "scripts/agents/**"
+      - "scripts/check_openspec_config.mjs"
       - "scripts/openspec.sh"
       - "tools/openspec/**"
       - ".github/workflows/specs.yml"
@@ -22,13 +15,7 @@ on:
     branches: [main]
     paths:
       - "openspec/**"
-      - ".agents/**"
-      - ".claude/**"
-      - ".codex/**"
-      - "_bmad/**"
-      - "AGENTS.md"
-      - "CLAUDE.md"
-      - "scripts/agents/**"
+      - "scripts/check_openspec_config.mjs"
       - "scripts/openspec.sh"
       - "tools/openspec/**"
       - ".github/workflows/specs.yml"
@@ -59,20 +46,5 @@ jobs:
         run: tools/openspec/node_modules/.bin/openspec validate --all --strict
 
       - name: Project rules in openspec/config.yaml are all strings
-        run: node scripts/agents/check_openspec_config.mjs
+        run: node scripts/check_openspec_config.mjs
 
-  skills:
-    name: Vendored skill integrity
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Vendored BMAD skills match the pinned commit
-        run: python3 scripts/agents/verify_vendored_skills.py
-
-      - name: Gate S status of open changes (informational)
-        run: |
-          for dir in openspec/changes/*/; do
-            change="$(basename "$dir")"; [ "$change" = archive ] && continue
-            python3 scripts/agents/check_change_approved.py "$change" || true
-          done

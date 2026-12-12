@@ -201,6 +201,3 @@ Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before
 ## License
 
 MIT — free to use, modify, and distribute.
-
-Vendored third-party agent tooling keeps its own (MIT) licenses; see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
